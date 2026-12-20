@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build && tsc -p electron/tsconfig.json",
     "preview": "vite preview --host 0.0.0.0",
     "desktop": "electron .",
-    "dist:win": "npm run build && electron-builder --win nsis"
+    "dist:win": "npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
