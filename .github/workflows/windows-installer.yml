@@ -48,7 +48,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$env:RELEASE_TAG" release/*.exe --clobber
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release -Filter *.exe | Select-Object -First 1
+          if (-not $installer) { throw 'No Windows installer found in release/' }
+          gh release upload $env:RELEASE_TAG $installer.FullName --clobber
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
