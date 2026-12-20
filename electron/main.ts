@@ -232,6 +232,7 @@ app.whenReady().then(() => {
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
   ipcMain.on('island:game-mode', (_event, enabled: boolean) => {
     gameMode = enabled;
+    if (mediaProvider?.stdin.writable) mediaProvider.stdin.write(`${JSON.stringify({ action: 'setGameMode', enabled })}\n`);
     if (!enabled) stopPresentMon();
     else if (Number(lastMetrics.foregroundPid)) startPresentMon(Number(lastMetrics.foregroundPid));
   });

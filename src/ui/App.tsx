@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
-const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, font: 'Inter', snow: false, autoExpand: true };
+const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true };
 const themes: { id: Theme; label: string; icon: typeof Moon; color: string }[] = [
   { id: 'midnight', label: 'Ночь', icon: Moon, color: '#17191e' },
   { id: 'light', label: 'Свет', icon: Sun, color: '#f4f4f2' },
@@ -41,13 +41,16 @@ function App() {
   useEffect(() => {
     const bridge = window.islandBridge;
     if (bridge?.isDesktop) bridge.readSettings().then(saved => saved && setSettings({ ...defaults, ...saved }));
-    const clockId = window.setInterval(() => setClock(new Date()), 1000);
-    const trackId = window.setInterval(() => setTrackSeconds(s => (s + 1) % 241), 1000);
+    let clockId: number | undefined;
+    const clockTimeout = window.setTimeout(() => {
+      setClock(new Date());
+      clockId = window.setInterval(() => setClock(new Date()), 60_000);
+    }, 60_000 - (Date.now() % 60_000));
     const unsubscribers = bridge ? [
       bridge.onMedia(setMedia), bridge.onMetrics(setMetrics), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus),
     ] : [];
     bridge?.getUpdateStatus().then(setUpdateStatus).catch(() => undefined);
-    return () => { window.clearInterval(clockId); window.clearInterval(trackId); unsubscribers.forEach(unsubscribe => unsubscribe()); };
+    return () => { window.clearTimeout(clockTimeout); if (clockId) window.clearInterval(clockId); unsubscribers.forEach(unsubscribe => unsubscribe()); };
   }, []);
 
   useEffect(() => {
@@ -107,7 +110,7 @@ function App() {
           <span className="capsule-separator" />
           <span className="capsule-status">{timerOn ? <><Timer size={14} /> {fmt(seconds)}</> : media.available ? <><Music2 size={14} /> {shownTrack}</> : <><Music2 size={14} /> {activePlaying ? 'Музыка' : 'Остров активен'}</>}</span>
           <span className="capsule-spacer" />
-          <span className="capsule-equalizer"><i /><i /><i /><i /></span>
+          <span className={`capsule-equalizer ${activePlaying ? '' : 'idle'}`}><i /><i /><i /><i /></span>
           <ChevronDown className={`capsule-chevron ${expanded ? 'turned' : ''}`} size={14} />
         </button>
 

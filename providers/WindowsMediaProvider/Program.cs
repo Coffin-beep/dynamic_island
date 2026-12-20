@@ -14,6 +14,8 @@ internal static class Program
     private static double? _gpu;
     private static double? _ping;
     private static DateTime _lastPing = DateTime.MinValue;
+    private static bool _gameMode;
+    private static int _metricTick;
 
     private static async Task Main()
     {
@@ -27,9 +29,16 @@ internal static class Program
         do
         {
             while (Commands.Reader.TryRead(out var command)) await HandleCommand(manager, command);
-            await UpdateMetrics();
             await UpdateMedia(manager);
-            await Emit(new { type = "metrics", cpu = _cpu, gpu = _gpu, ram = GetRamUsage(), ping = _ping, fps = (double?)null, fpsAvailable = false, foregroundPid = GetForegroundPid() });
+            if (_gameMode)
+            {
+                await UpdateMetrics(++_metricTick % 2 == 0);
+                await Emit(new { type = "metrics", cpu = _cpu, gpu = _gpu, ram = GetRamUsage(), ping = _ping, fps = (double?)null, fpsAvailable = false, foregroundPid = GetForegroundPid() });
+            }
+            else
+            {
+                await Emit(new { type = "metrics", cpu = (double?)null, gpu = (double?)null, ram = (double?)null, ping = (double?)null, fps = (double?)null, fpsAvailable = false, foregroundPid = GetForegroundPid() });
+            }
         } while (await timer.WaitForNextTickAsync());
     }
 
@@ -45,6 +54,11 @@ internal static class Program
         {
             using var json = JsonDocument.Parse(line);
             var action = json.RootElement.GetProperty("action").GetString();
+            if (action == "setGameMode")
+            {
+                _gameMode = json.RootElement.GetProperty("enabled").GetBoolean();
+                return;
+            }
             var session = manager?.GetCurrentSession();
             if (session is null) return;
             switch (action)
@@ -82,7 +96,7 @@ internal static class Program
         catch { await Emit(new { type = "media", available = false }); }
     }
 
-    private static async Task UpdateMetrics()
+    private static async Task UpdateMetrics(bool pollGpu)
     {
         try
         {
@@ -100,21 +114,25 @@ internal static class Program
         }
         catch { _cpu = null; }
 
-        try
+        if (pollGpu)
         {
-            using var searcher = new ManagementObjectSearcher("SELECT UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
-            var sum = 0d;
-            var found = false;
-            foreach (ManagementObject row in searcher.Get())
+            try
             {
-                if (double.TryParse(row["UtilizationPercentage"]?.ToString(), out var value)) { sum += value; found = true; }
-                row.Dispose();
+                using var searcher = new ManagementObjectSearcher("SELECT UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
+                using var rows = searcher.Get();
+                var sum = 0d;
+                var found = false;
+                foreach (ManagementObject row in rows)
+                {
+                    if (double.TryParse(row["UtilizationPercentage"]?.ToString(), out var value)) { sum += value; found = true; }
+                    row.Dispose();
+                }
+                _gpu = found ? Math.Clamp(sum, 0, 100) : null;
             }
-            _gpu = found ? Math.Clamp(sum, 0, 100) : null;
+            catch { _gpu = null; }
         }
-        catch { _gpu = null; }
 
-        if ((DateTime.UtcNow - _lastPing).TotalSeconds >= 5)
+        if ((DateTime.UtcNow - _lastPing).TotalSeconds >= 10)
         {
             _lastPing = DateTime.UtcNow;
             try
