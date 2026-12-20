@@ -16,7 +16,9 @@ let presentMonHeader: string[] | null = null;
 let fpsSamples: number[] = [];
 let fpsValue: number | null = null;
 let lastMetrics: Record<string, unknown> = {};
-let latestUpdateStatus: Record<string, unknown> = { state: 'idle' };
+let latestUpdateStatus: Record<string, unknown> = { state: 'idle', version: app.getVersion() };
+let updateWatchdog: NodeJS.Timeout | null = null;
+let updateCheckInFlight = false;
 let latestMediaState: Record<string, unknown> = { available: false };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
 const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
@@ -189,24 +191,69 @@ function setupAutoUpdater() {
   autoUpdater.allowPrerelease = true;
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+
+  const clearWatchdog = () => {
+    if (updateWatchdog) clearTimeout(updateWatchdog);
+    updateWatchdog = null;
+  };
   const publish = (state: string, extra: Record<string, unknown> = {}) => {
-    latestUpdateStatus = { state, ...extra };
+    latestUpdateStatus = { state, currentVersion: app.getVersion(), ...extra };
     sendToRenderer('island:update-status', latestUpdateStatus);
   };
-  autoUpdater.on('checking-for-update', () => publish('checking'));
-  autoUpdater.on('update-available', info => publish('available', { version: info.version }));
-  autoUpdater.on('update-not-available', info => publish('current', { version: info.version }));
-  autoUpdater.on('download-progress', progress => publish('downloading', { percent: Math.round(progress.percent), transferred: progress.transferred, total: progress.total }));
-  autoUpdater.on('update-downloaded', info => publish('downloaded', { version: info.version }));
-  autoUpdater.on('error', error => publish('error', { message: error.message }));
-  ipcMain.handle('updates:check', async () => {
-    if (!app.isPackaged) return { state: 'dev-mode' };
+  const armWatchdog = (milliseconds: number, message: string) => {
+    clearWatchdog();
+    updateWatchdog = setTimeout(() => {
+      updateCheckInFlight = false;
+      publish('error', { message });
+    }, milliseconds);
+  };
+  const fail = (error: unknown) => {
+    updateCheckInFlight = false;
+    clearWatchdog();
+    const message = error instanceof Error ? error.message : String(error);
+    publish('error', { message: `Не удалось связаться с сервером обновлений: ${message}` });
+  };
+
+  autoUpdater.on('checking-for-update', () => {
+    updateCheckInFlight = true;
     publish('checking');
-    try { await autoUpdater.checkForUpdates(); return { state: 'checking' }; }
-    catch (error) { publish('error', { message: error instanceof Error ? error.message : String(error) }); return latestUpdateStatus; }
+    armWatchdog(25_000, 'Сервер обновлений не ответил за 25 секунд. Проверьте интернет и попробуйте ещё раз.');
   });
-  ipcMain.on('updates:install', () => autoUpdater.quitAndInstall());
-  if (app.isPackaged) setTimeout(() => autoUpdater.checkForUpdates().catch(error => publish('error', { message: String(error) })), 8000);
+  autoUpdater.on('update-available', info => {
+    updateCheckInFlight = false;
+    publish('available', { version: info.version });
+    armWatchdog(120_000, 'Загрузка не началась. Проверьте соединение и нажмите «Проверить» ещё раз.');
+  });
+  autoUpdater.on('update-not-available', info => {
+    updateCheckInFlight = false;
+    clearWatchdog();
+    publish('current', { version: info.version, currentVersion: app.getVersion() });
+  });
+  autoUpdater.on('download-progress', progress => {
+    publish('downloading', { percent: Math.round(progress.percent), transferred: progress.transferred, total: progress.total });
+    armWatchdog(120_000, 'Загрузка остановилась. Проверьте соединение и повторите попытку.');
+  });
+  autoUpdater.on('update-downloaded', info => {
+    updateCheckInFlight = false;
+    clearWatchdog();
+    publish('downloaded', { version: info.version });
+  });
+  autoUpdater.on('error', fail);
+
+  ipcMain.handle('updates:check', async () => {
+    if (!app.isPackaged) return { state: 'dev-mode', currentVersion: app.getVersion() };
+    if (updateCheckInFlight || latestUpdateStatus.state === 'downloading' || latestUpdateStatus.state === 'available') return latestUpdateStatus;
+    updateCheckInFlight = true;
+    publish('checking');
+    armWatchdog(25_000, 'Сервер обновлений не ответил за 25 секунд. Проверьте интернет и попробуйте ещё раз.');
+    try {
+      await autoUpdater.checkForUpdates();
+      return latestUpdateStatus;
+    } catch (error) {
+      fail(error);
+      return latestUpdateStatus;
+    }
+  });
 }
 
 app.whenReady().then(() => {
@@ -243,6 +290,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (pointerTimer) clearInterval(pointerTimer);
+  if (updateWatchdog) clearTimeout(updateWatchdog);
   stopPresentMon();
   mediaProvider?.kill();
 });

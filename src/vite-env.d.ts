@@ -27,7 +27,10 @@ interface ProviderStatus {
 interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'downloaded' | 'error' | 'dev-mode';
   version?: string;
+  currentVersion?: string;
   percent?: number;
+  transferred?: number;
+  total?: number;
   message?: string;
 }
 interface IslandSettings {
