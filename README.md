@@ -21,7 +21,7 @@ npm run dev
 npm run dist:win
 ```
 
-Сборка NSIS появится в `release/`. Нужна Windows-машина или Windows CI для проверки и выпуска установщика.
+Сборка NSIS появится в `release/`. Для CI добавлен workflow `.github/workflows/windows-installer.yml`: он собирает установщик на Windows при push/PR в `main` и ветки `arena/**`, прикладывает exe как артефакт на 14 дней, а для опубликованного GitHub Release добавляет установщик к релизу автоматически.
 
 ## MVP сейчас
 
