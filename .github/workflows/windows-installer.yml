@@ -27,13 +27,25 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Build Windows media and metrics provider
+        run: npm run build:provider
+
+      - name: Download PresentMon FPS provider
+        shell: pwsh
+        run: Invoke-WebRequest -Uri https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe -OutFile assets/PresentMon.exe
 
       - name: Build Windows NSIS installer
         shell: pwsh
         run: |
-          npm run dist:win *> installer-build.log
+          npm run dist:win:packaged *> installer-build.log
           $buildExit = $LASTEXITCODE
           Get-Content installer-build.log
           if ($buildExit -ne 0) {
@@ -50,9 +62,16 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         shell: pwsh
         run: |
-          $installer = Get-ChildItem release -Filter *.exe | Select-Object -First 1
-          if (-not $installer) { throw 'No Windows installer found in release/' }
-          gh release upload $env:RELEASE_TAG $installer.FullName --clobber
+          $assets = @(
+            Get-ChildItem release -Filter 'Dynamic-Island-Setup-*.exe'
+            Get-ChildItem release -Filter 'Dynamic-Island-Setup-*.blockmap'
+            Get-ChildItem release -Filter '*.yml'
+          )
+          if (-not ($assets | Where-Object { $_.Extension -eq '.exe' })) { throw 'No Windows installer found in release/' }
+          foreach ($asset in $assets) {
+            gh release upload $env:RELEASE_TAG $asset.FullName --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4

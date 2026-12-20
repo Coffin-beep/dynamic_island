@@ -1,44 +1,47 @@
 # Dynamic Island Desktop
 
-Плавающий остров для Windows: always-on-top капсула, раскрывающаяся панель, настройки, трэй и глобальный хоткей. MVP собран на Electron + React + TypeScript.
+Плавающий Windows-оверлей на Electron + React + TypeScript с native Windows providers. Рабочая ветка создаёт NSIS-установщик через Windows CI; опубликованный GitHub Release автоматически получает `.exe`, `latest.yml` и blockmap для встроенного обновления.
 
-## Почему Electron
+## Что работает
 
-Для первой надёжной Windows-версии Electron даёт зрелые Windows-сборки, системный трей, глобальные горячие клавиши, IPC с изоляцией контекста и управление окном без отдельного нативного рантайма. React/TypeScript удобны для быстрого развития панели, CSS-анимации не требуют тяжёлой графической зависимости. В отличие от браузерного демо, Electron-оболочка создаёт frameless-прозрачное topmost-окно, делает его click-through вне капсулы, оставляет без фокуса и показывает на виртуальных рабочих столах.
+- Прозрачный always-on-top остров, не принимающий фокус; click-through вне капсулы; tray и `Ctrl+Alt+T`.
+- Системный медиаплеер Windows через `GlobalSystemMediaTransportControlsSessionManager`: трек/исполнитель/альбом, позиция, Play/Pause/Next/Previous. Нет активной системной сессии — отображается явное пустое состояние.
+- Игровой экран: CPU, RAM, GPU (если Windows предоставляет GPU Engine performance counters), ping и FPS активного окна через включённый в поставку PresentMon 2.6.1. FPS недоступен, когда не найден foreground game/present stream; отсутствующие счётчики показываются прочерком.
+- Снег и мерцающая гирлянда с CSS-анимацией, компактное оформление и настраиваемая геометрия, темы, акцент и сохранение настроек.
+- Кнопка «Проверить» в настройках приложения: проверяет публичный GitHub Release, загружает обновление и предлагает перезапуск для установки. Загрузчик берёт релизные метаданные; пользователю не нужно вручную скачивать инсталлятор из репозитория.
+- Пользовательская иконка EXE и трея. PresentMon распространяется с приложением по MIT-лицензии; текст лицензии в `third_party/PresentMon-LICENSE.txt`.
 
-Для последующих Windows-интеграций рекомендуется отдельный небольшой Rust/.NET provider по IPC: Windows Media Session (GSMTC), уведомления, аудиоустройства, сенсоры CPU/GPU/FPS. Это отделяет привилегированный сбор системных данных от UI и даёт безопасные fallback-значения, если API/драйвер отсутствует. Exclusive fullscreen игры могут перекрывать любой обычный desktop overlay; для них нужен игровой/драйверный режим, поэтому гарантируется поверх оконного и borderless fullscreen.
+## Windows build / installer
 
-## Запуск
+На Windows 10/11 установите Node.js 22 и .NET 8 SDK, затем выполните:
 
-```bash
-npm install
-npm run dev
-```
-
-Для Windows установщика:
-
-```bash
+```powershell
+npm ci
+Invoke-WebRequest https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe -OutFile assets/PresentMon.exe
 npm run dist:win
 ```
 
-Сборка NSIS появится в `release/`. Для CI добавлен workflow `.github/workflows/windows-installer.yml`: он собирает установщик на Windows при push/PR в `main` и ветки `arena/**`, прикладывает exe как артефакт на 14 дней, а для опубликованного GitHub Release добавляет установщик к релизу автоматически.
+NSIS setup появится в `release/Dynamic-Island-Setup-0.2.0.exe`. На Windows CI эти шаги выполняются workflow `.github/workflows/windows-installer.yml`. На push/PR он прикладывает установщик как Actions artifact на 14 дней; опубликованный релиз автоматически получает installer и файлы автообновления.
 
-## MVP сейчас
+## Запуск UI / desktop dev
 
-- Капсула с системным временем и статусом медиа/таймера, раскрытие по клику/наведению.
-- Верхнее прозрачное Electron-окно, tray menu, сворачивание, `Ctrl+Alt+T` для запуска демо-перевода.
-- Интерактивный макет медиаплеера и громкости (демо-данные, пока без системного media-session provider).
-- Демо-уведомление с отложенным скрытием, таймер обратного отсчёта, fallback UI игрового режима.
-- Пресеты тем, акцентный цвет, скругление, сезонный эффект и сохранение настроек в `%APPDATA%/dynamic-island-desktop/settings.json`.
+```bash
+npm ci
+npm run dev
+```
+
+Для desktop dev системный provider должен быть предварительно собран (`npm run build:provider`) и PresentMon положен в `assets/PresentMon.exe`. Без Windows native provider UI и сборка браузерного превью работают с явными unavailable/fallback-состояниями.
 
 ## Структура
 
 ```text
-electron/       main process и безопасный preload/IPC
-src/ui/         React UI, состояния MVP и CSS темы/анимации
-src/main.tsx    renderer entry
+electron/                         Electron main process, auto-updater, secure preload/IPC
+providers/WindowsMediaProvider/  Windows Runtime GSMTC + системные метрики
+src/ui/                           React UI и темы/анимации
+assets/                           app icon и локально скачиваемый PresentMon
+.github/workflows/                Windows NSIS build/release pipeline
 ```
 
-## Архитектура системных providers (следующий этап)
+## Ограничения
 
-UI общается только с типизированным preload API. Добавьте `MediaSessionProvider`, `NotificationProvider`, `SystemMetricsProvider` и `TranslationProvider` в main process или отдельный helper, нормализуйте события в общие TypeScript-модели и отправляйте их через IPC. Каждый provider должен возвращать `available`/`unavailable` и причину недоступности; UI не должен выдавать mock-данные за системные. Перевод требует настоящего источника текста (clipboard selection/API пользователя) и подключённого сервиса перевода; текущий хоткей — безопасный демонстрационный flow без чтения буфера или отправки текста во внешнюю сеть.
+Оверлей работает поверх оконных и borderless-fullscreen приложений; exclusive fullscreen может перекрывать обычные desktop overlays. GPU-usage зависит от доступных драйверу Windows performance counters. FPS для защищённых игр/некоторых anti-cheat режимов может быть недоступен из PresentMon без необходимых прав; в этом случае FPS остаётся «—». Current MVP не содержит поставщика перевода и системного захвата уведомлений/звонков; эти отдельные providers требуют конфигурации приватности и источника данных. Буфер обмена и выделенный текст не читаются автоматически.
