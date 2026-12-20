@@ -1,17 +1,20 @@
 {
   "name": "dynamic-island-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A customizable Windows desktop overlay inspired by Dynamic Island",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 0.0.0.0\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "build": "tsc -b && vite build && tsc -p electron/tsconfig.json",
+    "build:provider": "dotnet publish providers/WindowsMediaProvider/WindowsMediaProvider.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist-native",
     "preview": "vite preview --host 0.0.0.0",
     "desktop": "electron .",
-    "dist:win": "npm run build && electron-builder --win nsis --publish never"
+    "dist:win": "npm run build:provider && npm run dist:win:packaged",
+    "dist:win:packaged": "npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -32,8 +35,22 @@
     "appId": "com.dynamicisland.desktop",
     "productName": "Dynamic Island",
     "directories": { "output": "release" },
-    "files": ["dist/**/*", "dist-electron/**/*", "package.json"],
-    "win": { "target": ["nsis"], "artifactName": "Dynamic-Island-Setup-${version}.${ext}" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true }
+    "files": ["dist/**/*", "dist-electron/**/*", "assets/dynamic-island.ico", "package.json"],
+    "extraResources": [
+      { "from": "dist-native/DynamicIsland.WindowsProvider.exe", "to": "providers/DynamicIsland.WindowsProvider.exe" },
+      { "from": "assets/PresentMon.exe", "to": "presentmon/PresentMon.exe" },
+      { "from": "third_party/PresentMon-LICENSE.txt", "to": "licenses/PresentMon-LICENSE.txt" }
+    ],
+    "win": {
+      "icon": "assets/dynamic-island.ico",
+      "target": ["nsis"],
+      "artifactName": "Dynamic-Island-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "publish": [{ "provider": "github", "owner": "Coffin-beep", "repo": "dynamic_island", "releaseType": "release" }]
   }
 }
