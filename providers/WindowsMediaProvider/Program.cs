@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using Windows.Media.Control;
+using Windows.Storage.Streams;
 
 internal static class Program
 {
@@ -16,6 +17,10 @@ internal static class Program
     private static DateTime _lastPing = DateTime.MinValue;
     private static bool _gameMode;
     private static int _metricTick;
+    private static bool _hasMediaState;
+    private static string _lastMediaKey = string.Empty;
+    private static bool _lastPlaying;
+    private static string? _lastArtwork;
 
     private static async Task Main()
     {
@@ -76,7 +81,10 @@ internal static class Program
         var session = manager?.GetCurrentSession();
         if (session is null)
         {
-            await Emit(new { type = "media", available = false });
+            if (_hasMediaState) await Emit(new { type = "media", available = false });
+            _hasMediaState = false;
+            _lastMediaKey = string.Empty;
+            _lastArtwork = null;
             return;
         }
         try
@@ -84,16 +92,50 @@ internal static class Program
             var properties = await session.TryGetMediaPropertiesAsync();
             var playback = session.GetPlaybackInfo();
             var timeline = session.GetTimelineProperties();
-            var duration = timeline.EndTime.TotalSeconds;
-            await Emit(new
+            var duration = Math.Max(0, timeline.EndTime.TotalSeconds);
+            var position = Math.Max(0, timeline.Position.TotalSeconds);
+            var isPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            var key = string.Join("\u001f", session.SourceAppUserModelId, properties.Title, properties.Artist, properties.AlbumTitle);
+            var metadataChanged = !_hasMediaState || key != _lastMediaKey || isPlaying != _lastPlaying;
+
+            if (metadataChanged)
             {
-                type = "media", available = true,
-                title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
-                isPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
-                position = Math.Max(0, timeline.Position.TotalSeconds), duration = Math.Max(0, duration)
-            });
+                try { _lastArtwork = await ReadThumbnailAsync(properties.Thumbnail); }
+                catch { _lastArtwork = null; }
+                _lastMediaKey = key;
+                _lastPlaying = isPlaying;
+                _hasMediaState = true;
+                await Emit(new
+                {
+                    type = "media", available = true,
+                    title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
+                    artwork = _lastArtwork, isPlaying, position, duration
+                });
+            }
+            else
+            {
+                await Emit(new { type = "media-timeline", position, duration, isPlaying });
+            }
         }
-        catch { await Emit(new { type = "media", available = false }); }
+        catch
+        {
+            if (_hasMediaState) await Emit(new { type = "media", available = false });
+            _hasMediaState = false;
+            _lastMediaKey = string.Empty;
+            _lastArtwork = null;
+        }
+    }
+
+    private static async Task<string?> ReadThumbnailAsync(IRandomAccessStreamReference? thumbnail)
+    {
+        if (thumbnail is null) return null;
+        using var stream = await thumbnail.OpenReadAsync();
+        if (stream.Size == 0 || stream.Size > 1024 * 1024) return null;
+        using var reader = new DataReader(stream.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)stream.Size);
+        var bytes = new byte[(int)stream.Size];
+        reader.ReadBytes(bytes);
+        return $"data:{stream.ContentType};base64,{Convert.ToBase64String(bytes)}";
     }
 
     private static async Task UpdateMetrics(bool pollGpu)
