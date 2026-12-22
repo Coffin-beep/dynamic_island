@@ -126,7 +126,7 @@ internal static class Program
         }
     }
 
-    private static async Task<string?> ReadThumbnailAsync(RandomAccessStreamReference? thumbnail)
+    private static async Task<string?> ReadThumbnailAsync(IRandomAccessStreamReference? thumbnail)
     {
         if (thumbnail is null) return null;
         using var stream = await thumbnail.OpenReadAsync();
