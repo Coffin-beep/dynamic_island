@@ -65,7 +65,7 @@ jobs:
           $assets = @(
             Get-ChildItem release -Filter 'Dynamic-Island-Setup-*.exe'
             Get-ChildItem release -Filter 'Dynamic-Island-Setup-*.blockmap'
-            Get-ChildItem release -Filter '*.yml'
+            Get-ChildItem release -Filter 'latest.yml'
           )
           if (-not ($assets | Where-Object { $_.Extension -eq '.exe' })) { throw 'No Windows installer found in release/' }
           foreach ($asset in $assets) {

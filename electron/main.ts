@@ -1,6 +1,7 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, Tray } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 
@@ -21,12 +22,66 @@ let updateWatchdog: NodeJS.Timeout | null = null;
 let updateCheckInFlight = false;
 let latestMediaState: Record<string, unknown> = { available: false };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
+let capsuleBounds = { left: 150, right: 410, top: 0, bottom: 56 };
+type Reminder = { id: string; text: string; dueAt: number; state: 'scheduled' | 'due' };
+let reminders: Reminder[] = [];
+const reminderTimers = new Map<string, NodeJS.Timeout>();
 const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
+const remindersPath = () => path.join(app.getPath('userData'), 'reminders.json');
 const clampOffset = (value: unknown) => Math.max(-12, Math.min(56, Number.isFinite(Number(value)) ? Number(value) : 0));
 function readSavedOffsetY() {
   try { return clampOffset(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).offsetY); }
   catch { return 0; }
+}
+
+function saveReminders() {
+  const file = remindersPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(reminders, null, 2), 'utf8');
+  fs.renameSync(temporary, file);
+}
+
+function publishReminders() {
+  saveReminders();
+  sendToRenderer('island:reminders', reminders);
+}
+
+function fireReminder(id: string) {
+  reminderTimers.delete(id);
+  const reminder = reminders.find(item => item.id === id);
+  if (!reminder || reminder.state === 'due') return;
+  reminder.state = 'due';
+  publishReminders();
+  if (Notification.isSupported()) {
+    const notification = new Notification({ title: 'Dynamic Island · напоминание', body: reminder.text });
+    notification.on('click', () => { island?.showInactive(); sendToRenderer('island:open-reminders'); });
+    notification.show();
+  }
+}
+
+function scheduleReminder(reminder: Reminder) {
+  const previous = reminderTimers.get(reminder.id);
+  if (previous) clearTimeout(previous);
+  if (reminder.state === 'due') return;
+  const timer = setTimeout(() => fireReminder(reminder.id), Math.max(1, reminder.dueAt - Date.now()));
+  timer.unref();
+  reminderTimers.set(reminder.id, timer);
+}
+
+function loadReminders() {
+  try {
+    const data: unknown = JSON.parse(fs.readFileSync(remindersPath(), 'utf8'));
+    if (Array.isArray(data)) {
+      reminders = data.filter((item: unknown): item is Reminder => {
+        if (typeof item !== 'object' || item === null) return false;
+        const value = item as Record<string, unknown>;
+        return typeof value.id === 'string' && typeof value.text === 'string' && typeof value.dueAt === 'number' && Number.isFinite(value.dueAt) && (value.state === 'scheduled' || value.state === 'due');
+      });
+    }
+  } catch { reminders = []; }
+  reminders.forEach(scheduleReminder);
 }
 
 function sendToRenderer(channel: string, payload?: unknown) {
@@ -37,7 +92,7 @@ function createIsland() {
   const display = screen.getPrimaryDisplay();
   const width = 560;
   island = new BrowserWindow({
-    width, height: 520,
+    width, height: 700,
     x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
     y: display.workArea.y + 16 + readSavedOffsetY(),
     frame: false, transparent: true, resizable: false, movable: false,
@@ -54,7 +109,7 @@ function createIsland() {
     if (!island || island.isDestroyed()) return;
     const bounds = island.getBounds();
     const point = screen.getCursorScreenPoint();
-    const inCollapsedPill = point.x >= bounds.x + 150 && point.x <= bounds.x + 410 && point.y >= bounds.y && point.y <= bounds.y + 56;
+    const inCollapsedPill = point.x >= bounds.x + capsuleBounds.left && point.x <= bounds.x + capsuleBounds.right && point.y >= bounds.y + capsuleBounds.top && point.y <= bounds.y + capsuleBounds.bottom;
     if (!expanded) island.setIgnoreMouseEvents(!inCollapsedPill, { forward: true });
   }, 100);
   island.webContents.on('did-finish-load', () => {
@@ -62,6 +117,7 @@ function createIsland() {
     sendToRenderer('island:provider-status', latestProviderStatus);
     sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
     sendToRenderer('island:update-status', latestUpdateStatus);
+    sendToRenderer('island:reminders', reminders);
   });
   if (app.isPackaged) island.loadFile(path.join(__dirname, '../dist/index.html'));
   else island.loadURL(devUrl);
@@ -193,6 +249,50 @@ function sendMediaCommand(action: 'playPause' | 'next' | 'previous') {
   else sendToRenderer('island:provider-status', { mediaAvailable: false, reason: 'Windows media provider is not available' });
 }
 
+function captureSelectedText() {
+  const previousClipboardText = clipboard.readText();
+  const script = "$shell = New-Object -ComObject WScript.Shell; $shell.SendKeys('^c')";
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { windowsHide: true, timeout: 5000 }, error => {
+    if (error) {
+      sendToRenderer('island:translate-hotkey', { error: 'Не удалось скопировать выделение. Введите текст вручную.' });
+      return;
+    }
+    setTimeout(() => {
+      const selectedText = clipboard.readText().trim();
+      if (selectedText && selectedText !== previousClipboardText) {
+        clipboard.writeText(previousClipboardText);
+        sendToRenderer('island:translate-hotkey', { text: selectedText });
+      } else {
+        sendToRenderer('island:translate-hotkey', { error: 'Сначала выделите текст, затем нажмите Ctrl + Alt + T.' });
+      }
+    }, 180);
+  });
+}
+
+async function translateText(rawText: unknown) {
+  const text = typeof rawText === 'string' ? rawText.trim() : '';
+  if (!text) return { error: 'Введите текст для перевода.' };
+  if (text.length > 5000) return { error: 'Слишком длинный текст. Максимум — 5 000 символов.' };
+  try {
+    const endpoint = new URL('https://translate.googleapis.com/translate_a/single');
+    endpoint.searchParams.set('client', 'gtx');
+    endpoint.searchParams.set('sl', 'auto');
+    endpoint.searchParams.set('tl', 'ru');
+    endpoint.searchParams.set('dt', 't');
+    endpoint.searchParams.set('q', text);
+    const response = await fetch(endpoint, { signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`Сервис перевода ответил с кодом ${response.status}.`);
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload) || !Array.isArray(payload[0])) throw new Error('Сервис вернул ответ в неизвестном формате.');
+    const translated = payload[0].map((segment: unknown) => Array.isArray(segment) ? String(segment[0] ?? '') : '').join('').trim();
+    if (!translated) throw new Error('Не удалось получить перевод.');
+    return { text: translated };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Неизвестная ошибка';
+    return { error: `Перевод недоступен: ${message}` };
+  }
+}
+
 function setupAutoUpdater() {
   autoUpdater.allowPrerelease = true;
   autoUpdater.autoDownload = true;
@@ -264,11 +364,12 @@ function setupAutoUpdater() {
 
 app.whenReady().then(() => {
   app.setAppUserModelId('com.dynamicisland.desktop');
+  loadReminders();
   createIsland();
   createTray();
   startWindowsProvider();
   setupAutoUpdater();
-  globalShortcut.register('CommandOrControl+Alt+T', () => sendToRenderer('island:translate-hotkey'));
+  globalShortcut.register('CommandOrControl+Alt+T', captureSelectedText);
 
   ipcMain.handle('settings:read', () => {
     try { return JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); }
@@ -280,6 +381,45 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('updates:status', () => latestUpdateStatus);
+  ipcMain.handle('translate:text', (_event, text: unknown) => translateText(text));
+  ipcMain.handle('reminders:list', () => reminders);
+  ipcMain.handle('reminders:create', (_event, rawText: unknown, rawMinutes: unknown) => {
+    const text = typeof rawText === 'string' ? rawText.trim() : '';
+    const minutes = Number(rawMinutes);
+    if (!text || text.length > 180) throw new Error('Текст напоминания должен содержать от 1 до 180 символов.');
+    if (reminders.length >= 100) throw new Error('Удалите старые напоминания, прежде чем добавить новые.');
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080) throw new Error('Выберите время от 1 минуты до 7 дней.');
+    const reminder: Reminder = { id: randomUUID(), text, dueAt: Date.now() + minutes * 60_000, state: 'scheduled' };
+    reminders.unshift(reminder);
+    scheduleReminder(reminder);
+    publishReminders();
+    return reminders;
+  });
+  ipcMain.handle('reminders:resolve', (_event, rawId: unknown) => {
+    const id = typeof rawId === 'string' ? rawId : '';
+    const timer = reminderTimers.get(id);
+    if (timer) clearTimeout(timer);
+    reminderTimers.delete(id);
+    reminders = reminders.filter(item => item.id !== id);
+    publishReminders();
+    return reminders;
+  });
+  ipcMain.handle('reminders:snooze', (_event, rawId: unknown) => {
+    const id = typeof rawId === 'string' ? rawId : '';
+    const reminder = reminders.find(item => item.id === id);
+    if (!reminder) return reminders;
+    reminder.dueAt = Date.now() + 5 * 60_000;
+    reminder.state = 'scheduled';
+    scheduleReminder(reminder);
+    publishReminders();
+    return reminders;
+  });
+  ipcMain.on('island:capsule-bounds', (_event, value: unknown) => {
+    if (typeof value !== 'object' || value === null) return;
+    const bounds = value as Record<string, unknown>;
+    const numbers = ['left', 'right', 'top', 'bottom'].map(key => Number(bounds[key]));
+    if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
+  });
   ipcMain.on('island:click-through', (_event, enabled: boolean) => island?.setIgnoreMouseEvents(enabled, { forward: true }));
   ipcMain.on('island:expanded', (_event, value: boolean) => { expanded = value; if (value) island?.setIgnoreMouseEvents(false); });
   ipcMain.on('island:offset-y', (_event, value: number) => {
@@ -302,6 +442,8 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (pointerTimer) clearInterval(pointerTimer);
   if (updateWatchdog) clearTimeout(updateWatchdog);
+  for (const timer of reminderTimers.values()) clearTimeout(timer);
+  reminderTimers.clear();
   stopPresentMon();
   mediaProvider?.kill();
 });

@@ -7,6 +7,12 @@ import {
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
 const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true };
+const quotes = [
+  'Маленький шаг — тоже движение.',
+  'Пауза — часть хорошего ритма.',
+  'Сначала главное, потом остальное.',
+  'Спокойный темп ведёт к цели.',
+];
 const themes: { id: Theme; label: string; icon: typeof Moon; color: string }[] = [
   { id: 'midnight', label: 'Ночь', icon: Moon, color: '#17191e' },
   { id: 'light', label: 'Свет', icon: Sun, color: '#f4f4f2' },
@@ -29,11 +35,19 @@ function App() {
   const [timerOn, setTimerOn] = useState(false);
   const [trackSeconds, setTrackSeconds] = useState(92);
   const [notice, setNotice] = useState('');
-  const [translation, setTranslation] = useState('');
-  const [translateBusy, setTranslateBusy] = useState(false);
   const [clock, setClock] = useState(new Date());
   const [activeTab, setActiveTab] = useState<'overview' | 'game' | 'timer'>('overview');
-  const [notification, setNotification] = useState(false);
+  const [quoteIndex, setQuoteIndex] = useState(0);
+  const [translationOpen, setTranslationOpen] = useState(false);
+  const [translationInput, setTranslationInput] = useState('');
+  const [translationOutput, setTranslationOutput] = useState('');
+  const [translationError, setTranslationError] = useState('');
+  const [translateBusy, setTranslateBusy] = useState(false);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [reminderText, setReminderText] = useState('');
+  const [reminderMinutes, setReminderMinutes] = useState(25);
+  const [reminderError, setReminderError] = useState('');
 
   const time = useMemo(() => clock.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), [clock]);
   const date = useMemo(() => clock.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' }), [clock]);
@@ -47,10 +61,26 @@ function App() {
       clockId = window.setInterval(() => setClock(new Date()), 60_000);
     }, 60_000 - (Date.now() % 60_000));
     const unsubscribers = bridge ? [
-      bridge.onMedia(setMedia), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(setMetrics), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus),
+      bridge.onMedia(setMedia), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(setMetrics), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(setReminders),
     ] : [];
     bridge?.getUpdateStatus().then(setUpdateStatus).catch(() => undefined);
+    bridge?.listReminders().then(setReminders).catch(() => undefined);
     return () => { window.clearTimeout(clockTimeout); if (clockId) window.clearInterval(clockId); unsubscribers.forEach(unsubscribe => unsubscribe()); };
+  }, []);
+
+  useEffect(() => {
+    const capsule = document.querySelector<HTMLElement>('.capsule');
+    const bridge = window.islandBridge;
+    if (!capsule || !bridge) return;
+    const reportBounds = () => {
+      const rect = capsule.getBoundingClientRect();
+      bridge.setCapsuleBounds({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+    };
+    reportBounds();
+    const observer = new ResizeObserver(reportBounds);
+    observer.observe(capsule);
+    window.addEventListener('resize', reportBounds);
+    return () => { observer.disconnect(); window.removeEventListener('resize', reportBounds); };
   }, []);
 
   useEffect(() => {
@@ -66,20 +96,66 @@ function App() {
   useEffect(() => { window.islandBridge?.setOffsetY(settings.offsetY); }, [settings.offsetY]);
   useEffect(() => { window.islandBridge?.setGameMode(activeTab === 'game'); }, [activeTab]);
   useEffect(() => {
-    const b = window.islandBridge;
-    b?.onTranslateHotkey(() => { setExpanded(true); runTranslation(); });
-    b?.onToggleExpanded(() => setExpanded(v => !v));
-    b?.onOpenSettings(() => { setExpanded(true); setSettingsOpen(true); });
+    const bridge = window.islandBridge;
+    if (!bridge) return;
+    const unsubscribers = [
+      bridge.onTranslateHotkey(payload => {
+        setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(true); setReminderOpen(false);
+        if (payload.text) {
+          setTranslationInput(payload.text);
+          setTranslationError('');
+          void translateSelectedText(payload.text);
+        } else setTranslationError(payload.error || 'Выделите текст для перевода.');
+      }),
+      bridge.onToggleExpanded(() => setExpanded(value => !value)),
+      bridge.onOpenSettings(() => { setExpanded(true); setSettingsOpen(true); }),
+      bridge.onOpenReminders(() => { setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(false); setReminderOpen(true); }),
+    ];
+    return () => unsubscribers.forEach(unsubscribe => unsubscribe());
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setQuoteIndex(index => (index + 1) % quotes.length), 35_000);
+    return () => window.clearInterval(id);
   }, []);
 
   const persist = (next: IslandSettings) => {
     setSettings(next);
     window.islandBridge?.writeSettings(next);
   };
-  const runTranslation = useCallback(() => {
-    setExpanded(true); setActiveTab('overview'); setTranslateBusy(true); setTranslation('');
-    window.setTimeout(() => { setTranslation('Источник перевода пока не подключён'); setTranslateBusy(false); }, 850);
+  const openTranslation = () => {
+    setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(true); setReminderOpen(false); setTranslationError('');
+  };
+  const translateSelectedText = useCallback(async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text) { setTranslationError('Введите текст для перевода.'); return; }
+    setTranslateBusy(true); setTranslationError(''); setTranslationOutput('');
+    try {
+      const result = await window.islandBridge?.translateText(text);
+      if (result?.error) setTranslationError(result.error);
+      else if (result?.text) setTranslationOutput(result.text);
+      else setTranslationError('Перевод доступен в установленной версии приложения.');
+    } catch (error) {
+      setTranslationError(error instanceof Error ? error.message : 'Не удалось выполнить перевод.');
+    } finally { setTranslateBusy(false); }
   }, []);
+  const createReminder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setReminderError('');
+    try {
+      const next = await window.islandBridge?.createReminder(reminderText, reminderMinutes);
+      if (!next) { setReminderError('Создание напоминаний доступно в установленной версии приложения.'); return; }
+      setReminders(next); setReminderText(''); setReminderOpen(false);
+    } catch (error) { setReminderError(error instanceof Error ? error.message : 'Не удалось создать напоминание.'); }
+  };
+  const resolveReminder = async (id: string) => {
+    const next = await window.islandBridge?.resolveReminder(id);
+    if (next) setReminders(next);
+  };
+  const snoozeReminder = async (id: string) => {
+    const next = await window.islandBridge?.snoozeReminder(id);
+    if (next) setReminders(next);
+  };
   const update = (key: keyof IslandSettings, value: string | number | boolean) => persist({ ...settings, [key]: value });
   const fmt = (n: number) => `${String(Math.floor(Math.max(0, n) / 60)).padStart(2, '0')}:${String(Math.floor(Math.max(0, n) % 60)).padStart(2, '0')}`;
   const activePlaying = media.available ? Boolean(media.isPlaying) : playing;
@@ -99,7 +175,7 @@ function App() {
     if (result) setUpdateStatus(result);
   };
   const startTimer = () => { if (!seconds) setSeconds(5 * 60); setTimerOn(v => !v); };
-  const sendNotification = () => { setNotification(true); setExpanded(true); window.setTimeout(() => setNotification(false), 6000); };
+  const dueReminder = reminders.find(reminder => reminder.state === 'due');
 
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
@@ -109,7 +185,7 @@ function App() {
           <span className="capsule-led"><span className="live-dot" /></span>
           <span className="capsule-time">{time}</span>
           <span className="capsule-separator" />
-          <span className="capsule-status">{timerOn ? <><Timer size={14} /> {fmt(seconds)}</> : media.available ? <><Music2 size={14} /> {shownTrack}</> : <><Music2 size={14} /> {activePlaying ? 'Музыка' : 'Остров активен'}</>}</span>
+          <span className="capsule-status">{timerOn ? <><Timer size={14} /> <span>{fmt(seconds)}</span></> : media.available ? <>{media.artwork && <img className="capsule-art" src={media.artwork} alt="" />}<Music2 size={13} /><span>{shownTrack}</span></> : <><Sparkles size={13} /><span>{quotes[quoteIndex]}</span></>}</span>
           <span className="capsule-spacer" />
           <span className={`capsule-equalizer ${activePlaying ? '' : 'idle'}`}><i /><i /><i /><i /></span>
           <ChevronDown className={`capsule-chevron ${expanded ? 'turned' : ''}`} size={14} />
@@ -133,20 +209,22 @@ function App() {
             </div>
           ) : (
             <>
-              <div className="tabs"><button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>Обзор</button><button className={activeTab === 'game' ? 'active' : ''} onClick={() => setActiveTab('game')}><Gamepad2 size={13} /> Игровой режим</button><button className={activeTab === 'timer' ? 'active' : ''} onClick={() => setActiveTab('timer')}><Timer size={13} /> Таймер</button><span className="tab-spacer" /><button className="icon-button notify-button" onClick={sendNotification} title="Демо-уведомление"><Bell size={15} /><i /></button></div>
+              <div className="tabs"><button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>Обзор</button><button className={activeTab === 'game' ? 'active' : ''} onClick={() => setActiveTab('game')}><Gamepad2 size={13} /> Игровой режим</button><button className={activeTab === 'timer' ? 'active' : ''} onClick={() => setActiveTab('timer')}><Timer size={13} /> Таймер</button><span className="tab-spacer" /><button className="icon-button notify-button" onClick={() => { setActiveTab('overview'); setTranslationOpen(false); setReminderOpen(value => !value); }} title="Напоминания"><Bell size={15} />{reminders.length > 0 && <i />}</button></div>
               {activeTab === 'overview' && <div className="overview-content">
-                <div className="welcome-row"><div><span className="eyebrow">{notification ? 'Новое уведомление' : 'Рабочее пространство'}</span><h1>{notification ? 'Пора сделать перерыв?' : 'Всё под контролем.'}</h1><p>{notification ? 'Напоминание · только что' : 'Умный статус — всегда под рукой, ничего лишнего.'}</p></div><div className="date-orb"><span>{clock.toLocaleDateString('ru-RU', { day: '2-digit' })}</span><small>{clock.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '')}</small></div></div>
+                <div className="welcome-row"><div><span className="eyebrow">Рабочее пространство</span><h1>Всё под контролем.</h1><p>Умный статус — всегда под рукой, ничего лишнего.</p></div><div className="date-orb"><span>{clock.toLocaleDateString('ru-RU', { day: '2-digit' })}</span><small>{clock.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '')}</small></div></div>
                 <div className="content-grid">
                   <article className="media-card"><div className="card-kicker"><span><Disc3 size={13} /> {media.available ? 'Сейчас играет' : 'Медиаплеер Windows'}</span><MoreHorizontal size={16} /></div><div className="track-row"><div className={`album-art ${media.available && media.artwork ? 'album-art-real' : ''}`}>{media.available && media.artwork ? <img src={media.artwork} alt={`Обложка ${shownTrack}`} /> : <><div className="art-sun" /><div className="art-ridge ridge-one" /><div className="art-ridge ridge-two" /><span>ISLAND<br />LIVE</span></>}</div><div className="track-info"><strong>{shownTrack}</strong><span>{shownArtist}</span><div className="progress-track"><span style={{ width: `${progress}%` }} /></div><div className="track-time"><span>{fmt(shownPosition)}</span><span>{shownDuration ? `−${fmt(shownDuration - shownPosition)}` : '--:--'}</span></div></div></div><div className="player-controls"><button title="Предыдущий трек" onClick={() => mediaAction('previous')}><SkipBack size={17} fill="currentColor" /></button><button className="play-button" title={activePlaying ? 'Пауза' : 'Воспроизвести'} onClick={() => mediaAction('playPause')}>{activePlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button><button title="Следующий трек" onClick={() => mediaAction('next')}><SkipForward size={17} fill="currentColor" /></button><div className="control-divider" /><button className="volume-control" title="Громкость" onClick={() => setVolume(v => (v + 12) % 101)}><Volume2 size={15} /><span className="volume-track"><i style={{ width: `${volume}%` }} /></span></button></div></article>
-                  <div className="side-stack"><article className="quick-card timer-card" onClick={() => setActiveTab('timer')}><div className="quick-icon timer-icon"><Timer size={16} /></div><div className="quick-main"><span>Таймер</span><strong>{timerOn ? fmt(seconds) : seconds ? fmt(seconds) : '05:00'}</strong></div><button aria-label="Старт таймера" onClick={e => { e.stopPropagation(); startTimer(); }}>{timerOn ? <Pause size={14} /> : <Play size={14} />}</button></article><article className="quick-card volume-card"><div className="quick-icon"><Volume2 size={16} /></div><div className="quick-main"><span>Громкость</span><strong>{volume}<small>%</small></strong></div><div className="volume-ring" style={{ '--volume': `${volume}%` } as React.CSSProperties}><Volume2 size={12} /></div></article><button className="translate-card" onClick={runTranslation}><div className="translate-icon"><Languages size={17} /></div><div><strong>Быстрый перевод</strong><span>{translateBusy ? 'Переводим…' : translation || 'Ctrl + Alt + T · демо-режим'}</span></div><ArrowUpRight size={15} className="translate-arrow" /></button></div>
+                  <div className="side-stack"><article className="quick-card timer-card" onClick={() => setActiveTab('timer')}><div className="quick-icon timer-icon"><Timer size={16} /></div><div className="quick-main"><span>Таймер</span><strong>{timerOn ? fmt(seconds) : seconds ? fmt(seconds) : '05:00'}</strong></div><button aria-label="Старт таймера" onClick={e => { e.stopPropagation(); startTimer(); }}>{timerOn ? <Pause size={14} /> : <Play size={14} />}</button></article><article className="quick-card volume-card"><div className="quick-icon"><Volume2 size={16} /></div><div className="quick-main"><span>Громкость</span><strong>{volume}<small>%</small></strong></div><div className="volume-ring" style={{ '--volume': `${volume}%` } as React.CSSProperties}><Volume2 size={12} /></div></article><button className="translate-card" onClick={openTranslation}><div className="translate-icon"><Languages size={17} /></div><div><strong>Быстрый перевод</strong><span>{translateBusy ? 'Переводим…' : translationOutput || 'Вставить текст · Ctrl + Alt + T'}</span></div><ArrowUpRight size={15} className="translate-arrow" /></button></div>
                 </div>
-                {notification && <div className="notification-toast"><div className="toast-icon"><Bell size={15} /></div><div><strong>Напоминание</strong><span>Пора размяться и выпить воды</span></div><button onClick={() => setNotification(false)}>Отложить</button><button className="toast-close" onClick={() => setNotification(false)}><X size={14} /></button></div>}
+                {translationOpen && <section className="translation-box"><div className="utility-panel-heading"><div><strong>Перевод текста</strong><span>Автоопределение языка → русский</span></div><button className="icon-button" onClick={() => setTranslationOpen(false)} aria-label="Закрыть перевод"><X size={15} /></button></div><form onSubmit={event => { event.preventDefault(); void translateSelectedText(translationInput); }}><textarea value={translationInput} maxLength={5000} onChange={event => { setTranslationInput(event.target.value); setTranslationError(''); }} placeholder="Вставьте или введите текст…" /><div className="translation-actions"><small>Текст отправляется в Google Translate. До 5 000 символов.</small><button className="update-button" type="submit" disabled={translateBusy || !translationInput.trim()}>{translateBusy ? 'Переводим…' : 'Перевести'}</button></div></form>{translationError && <p className="utility-error">{translationError}</p>}{translationOutput && <div className="translation-result"><span>Перевод</span><p>{translationOutput}</p></div>}</section>}
+                {reminderOpen && <section className="reminder-popover"><div className="utility-panel-heading"><div><strong>Напоминания</strong><span>Сработают, даже если остров свёрнут</span></div><button className="icon-button" onClick={() => setReminderOpen(false)} aria-label="Закрыть напоминания"><X size={15} /></button></div><form onSubmit={createReminder}><input aria-label="Текст напоминания" value={reminderText} maxLength={180} onChange={event => setReminderText(event.target.value)} placeholder="Например: размяться и выпить воды" /><div className="reminder-form-row"><label>Через <input type="number" min="1" max="10080" value={reminderMinutes} onChange={event => setReminderMinutes(Number(event.target.value))} /> мин</label><button className="update-button" type="submit" disabled={!reminderText.trim()}>Создать</button></div></form>{reminderError && <p className="utility-error">{reminderError}</p>}<div className="reminder-list">{reminders.length === 0 ? <p>Пока нет активных напоминаний.</p> : reminders.map(reminder => <div className="reminder-row" key={reminder.id}><div><strong>{reminder.text}</strong><span>{reminder.state === 'due' ? 'Пора сейчас' : `Запланировано на ${new Date(reminder.dueAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`}</span></div>{reminder.state === 'due' && <button onClick={() => void snoozeReminder(reminder.id)}>+5 мин</button>}<button aria-label="Удалить напоминание" onClick={() => void resolveReminder(reminder.id)}><X size={13} /></button></div>)}</div></section>}
+                {dueReminder && <div className="notification-toast"><div className="toast-icon"><Bell size={15} /></div><div><strong>Напоминание</strong><span>{dueReminder.text}</span></div><button onClick={() => void snoozeReminder(dueReminder.id)}>+5 мин</button><button className="toast-close" aria-label="Выполнено" onClick={() => void resolveReminder(dueReminder.id)}><Check size={14} /></button></div>}
                 {notice && <div className="notice-inline"><Check size={14} />{notice}<button onClick={() => setNotice('')}><X size={13} /></button></div>}
-                <button className="hint-link" onClick={runTranslation}><Languages size={13} /> Перевести выделенный текст <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>T</kbd><ArrowUpRight size={12} /></button>
+                <button className="hint-link" onClick={openTranslation}><Languages size={13} /> Открыть перевод <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>T</kbd><ArrowUpRight size={12} /></button>
               </div>}
               {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
               {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">Фокус-сессия</span><h2>{timerOn ? 'Хороший темп.' : 'Время для фокуса.'}</h2><p>Запустите таймер — обратный отсчёт появится в компактной капсуле.</p></div><div className="timer-face"><div className="timer-face-inner"><span>{fmt(seconds || 300)}</span><small>Минуты · секунды</small></div></div><div className="timer-actions"><button className="timer-adjust" onClick={() => setSeconds(s => Math.max(60, (s || 300) - 60))}><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" onClick={() => setSeconds(s => (s || 300) + 60)}><Plus size={15} /> 1 мин</button></div></div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.2.1</span></footer>
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.0</span></footer>
             </>
           )}
         </div>
