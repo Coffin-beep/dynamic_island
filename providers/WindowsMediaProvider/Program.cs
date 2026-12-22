@@ -10,13 +10,18 @@ internal static class Program
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly Channel<string> Commands = Channel.CreateUnbounded<string>();
+    private static readonly SemaphoreSlim MediaUpdateLock = new(1, 1);
+    private static readonly SemaphoreSlim VolumeLock = new(1, 1);
+    private static readonly SemaphoreSlim OutputLock = new(1, 1);
     private static ulong _lastIdle, _lastKernel, _lastUser;
     private static double? _cpu;
     private static double? _gpu;
     private static double? _ping;
     private static DateTime _lastPing = DateTime.MinValue;
-    private static bool _gameMode;
+    private static volatile bool _gameMode;
     private static int _metricTick;
+    private static int _volumeTick;
+    private static double? _lastVolume;
     private static bool _hasMediaState;
     private static string _lastMediaKey = string.Empty;
     private static bool _lastPlaying;
@@ -24,27 +29,51 @@ internal static class Program
 
     private static async Task Main()
     {
-        _ = Task.Run(ReadCommands);
         GlobalSystemMediaTransportControlsSessionManager? manager = null;
         try { manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
         catch (Exception ex) { await Emit(new { type = "provider", mediaAvailable = false, message = ex.Message }); }
         await Emit(new { type = "provider", mediaAvailable = manager is not null, metricsAvailable = true });
+        try
+        {
+            _lastVolume = AudioEndpointVolume.GetPercent();
+            await Emit(new { type = "volume", value = _lastVolume, available = true });
+        }
+        catch { await Emit(new { type = "volume", available = false }); }
 
+        _ = Task.Run(ReadCommands);
+        _ = Task.Run(() => ProcessCommands(manager));
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         do
         {
-            while (Commands.Reader.TryRead(out var command)) await HandleCommand(manager, command);
             await UpdateMedia(manager);
             if (_gameMode)
             {
                 await UpdateMetrics(++_metricTick % 2 == 0);
                 await Emit(new { type = "metrics", cpu = _cpu, gpu = _gpu, ram = GetRamUsage(), ping = _ping, fps = (double?)null, fpsAvailable = false, foregroundPid = GetForegroundPid() });
             }
-            else
-            {
-                await Emit(new { type = "metrics", cpu = (double?)null, gpu = (double?)null, ram = (double?)null, ping = (double?)null, fps = (double?)null, fpsAvailable = false, foregroundPid = GetForegroundPid() });
-            }
+            if (++_volumeTick % 3 == 0) await UpdateVolume();
         } while (await timer.WaitForNextTickAsync());
+    }
+
+    private static async Task ProcessCommands(GlobalSystemMediaTransportControlsSessionManager? manager)
+    {
+        await foreach (var command in Commands.Reader.ReadAllAsync()) await HandleCommand(manager, command);
+    }
+
+    private static async Task UpdateVolume()
+    {
+        await VolumeLock.WaitAsync();
+        try
+        {
+            var value = AudioEndpointVolume.GetPercent();
+            if (_lastVolume is null || Math.Abs(value - _lastVolume.Value) >= 1)
+            {
+                _lastVolume = value;
+                await Emit(new { type = "volume", value, available = true });
+            }
+        }
+        catch { /* Audio devices can change while the app is running. */ }
+        finally { VolumeLock.Release(); }
     }
 
     private static async Task ReadCommands()
@@ -58,10 +87,26 @@ internal static class Program
         try
         {
             using var json = JsonDocument.Parse(line);
-            var action = json.RootElement.GetProperty("action").GetString();
+            var root = json.RootElement;
+            var action = root.GetProperty("action").GetString();
             if (action == "setGameMode")
             {
-                _gameMode = json.RootElement.GetProperty("enabled").GetBoolean();
+                _gameMode = root.GetProperty("enabled").GetBoolean();
+                return;
+            }
+            if (action == "setVolume")
+            {
+                await VolumeLock.WaitAsync();
+                try
+                {
+                    _lastVolume = AudioEndpointVolume.SetPercent(root.GetProperty("value").GetDouble());
+                    await Emit(new { type = "volume", value = _lastVolume, available = true });
+                }
+                catch (Exception ex)
+                {
+                    await Emit(new { type = "volume", value = _lastVolume, available = false, message = ex.Message });
+                }
+                finally { VolumeLock.Release(); }
                 return;
             }
             var session = manager?.GetCurrentSession();
@@ -72,11 +117,19 @@ internal static class Program
                 case "next": await session.TrySkipNextAsync(); break;
                 case "previous": await session.TrySkipPreviousAsync(); break;
             }
+            await UpdateMedia(manager);
         }
         catch { /* A missing or suspended media session is a normal fallback case. */ }
     }
 
     private static async Task UpdateMedia(GlobalSystemMediaTransportControlsSessionManager? manager)
+    {
+        await MediaUpdateLock.WaitAsync();
+        try { await UpdateMediaCore(manager); }
+        finally { MediaUpdateLock.Release(); }
+    }
+
+    private static async Task UpdateMediaCore(GlobalSystemMediaTransportControlsSessionManager? manager)
     {
         var session = manager?.GetCurrentSession();
         if (session is null)
@@ -96,21 +149,39 @@ internal static class Program
             var position = Math.Max(0, timeline.Position.TotalSeconds);
             var isPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
             var key = string.Join("\u001f", session.SourceAppUserModelId, properties.Title, properties.Artist, properties.AlbumTitle);
-            var metadataChanged = !_hasMediaState || key != _lastMediaKey || isPlaying != _lastPlaying;
+            var trackChanged = !_hasMediaState || key != _lastMediaKey;
+            var metadataChanged = trackChanged || isPlaying != _lastPlaying;
 
             if (metadataChanged)
             {
-                try { _lastArtwork = await ReadThumbnailAsync(properties.Thumbnail); }
-                catch { _lastArtwork = null; }
                 _lastMediaKey = key;
                 _lastPlaying = isPlaying;
                 _hasMediaState = true;
+                if (trackChanged) _lastArtwork = null;
                 await Emit(new
                 {
                     type = "media", available = true,
                     title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
                     artwork = _lastArtwork, isPlaying, position, duration
                 });
+                if (trackChanged)
+                {
+                    try
+                    {
+                        var artwork = await ReadThumbnailAsync(properties.Thumbnail);
+                        if (_lastMediaKey == key && artwork is not null)
+                        {
+                            _lastArtwork = artwork;
+                            await Emit(new
+                            {
+                                type = "media", available = true,
+                                title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
+                                artwork, isPlaying, position, duration
+                            });
+                        }
+                    }
+                    catch { _lastArtwork = null; }
+                }
             }
             else
             {
@@ -206,8 +277,13 @@ internal static class Program
 
     private static async Task Emit(object value)
     {
-        await Console.Out.WriteLineAsync(JsonSerializer.Serialize(value, JsonOptions));
-        await Console.Out.FlushAsync();
+        await OutputLock.WaitAsync();
+        try
+        {
+            await Console.Out.WriteLineAsync(JsonSerializer.Serialize(value, JsonOptions));
+            await Console.Out.FlushAsync();
+        }
+        finally { OutputLock.Release(); }
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct MemoryStatus

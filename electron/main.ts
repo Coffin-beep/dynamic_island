@@ -9,6 +9,7 @@ let island: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let expanded = false;
 let pointerTimer: NodeJS.Timeout | null = null;
+let shrinkWindowTimer: NodeJS.Timeout | null = null;
 let mediaProvider: ChildProcessWithoutNullStreams | null = null;
 let presentMon: ChildProcessWithoutNullStreams | null = null;
 let gameMode = false;
@@ -22,6 +23,7 @@ let updateWatchdog: NodeJS.Timeout | null = null;
 let updateCheckInFlight = false;
 let latestMediaState: Record<string, unknown> = { available: false };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
+let latestVolumeState: Record<string, unknown> = { available: false };
 let capsuleBounds = { left: 150, right: 410, top: 0, bottom: 56 };
 type Reminder = { id: string; text: string; dueAt: number; state: 'scheduled' | 'due' };
 let reminders: Reminder[] = [];
@@ -92,7 +94,7 @@ function createIsland() {
   const display = screen.getPrimaryDisplay();
   const width = 560;
   island = new BrowserWindow({
-    width, height: 700,
+    width, height: 64,
     x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
     y: display.workArea.y + 16 + readSavedOffsetY(),
     frame: false, transparent: true, resizable: false, movable: false,
@@ -118,6 +120,7 @@ function createIsland() {
     sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
     sendToRenderer('island:update-status', latestUpdateStatus);
     sendToRenderer('island:reminders', reminders);
+    sendToRenderer('island:volume', latestVolumeState);
   });
   if (app.isPackaged) island.loadFile(path.join(__dirname, '../dist/index.html'));
   else island.loadURL(devUrl);
@@ -174,6 +177,7 @@ function startWindowsProvider() {
           if (gameMode && pid && pid !== presentMonPid) startPresentMon(pid);
         } else if (data.type === 'media') { latestMediaState = data; sendToRenderer('island:media', data); }
         else if (data.type === 'media-timeline') { latestMediaState = { ...latestMediaState, ...data }; sendToRenderer('island:media-timeline', data); }
+        else if (data.type === 'volume') { latestVolumeState = data; sendToRenderer('island:volume', data); }
         else if (data.type === 'provider') { latestProviderStatus = data; sendToRenderer('island:provider-status', data); }
       } catch { /* ignore incomplete/non-JSON provider output */ }
     }
@@ -421,13 +425,31 @@ app.whenReady().then(() => {
     if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
   });
   ipcMain.on('island:click-through', (_event, enabled: boolean) => island?.setIgnoreMouseEvents(enabled, { forward: true }));
-  ipcMain.on('island:expanded', (_event, value: boolean) => { expanded = value; if (value) island?.setIgnoreMouseEvents(false); });
+  ipcMain.on('island:expanded', (_event, value: boolean) => {
+    expanded = value;
+    if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
+    if (!island || island.isDestroyed()) return;
+    if (value) {
+      island.setSize(island.getBounds().width, 700);
+      island.setIgnoreMouseEvents(false);
+    } else {
+      shrinkWindowTimer = setTimeout(() => {
+        if (!expanded && island && !island.isDestroyed()) island.setSize(island.getBounds().width, 64);
+        shrinkWindowTimer = null;
+      }, 520);
+    }
+  });
   ipcMain.on('island:offset-y', (_event, value: number) => {
     const display = screen.getPrimaryDisplay();
     const offset = clampOffset(value);
     if (island && !island.isDestroyed()) island.setPosition(island.getBounds().x, display.workArea.y + 16 + offset);
   });
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
+  ipcMain.on('island:set-volume', (_event, rawValue: unknown) => {
+    const value = Number(rawValue);
+    if (!Number.isFinite(value) || !mediaProvider?.stdin.writable) return;
+    mediaProvider.stdin.write(`${JSON.stringify({ action: 'setVolume', value: Math.max(0, Math.min(100, value)) })}\n`);
+  });
   ipcMain.on('island:game-mode', (_event, enabled: boolean) => {
     gameMode = enabled;
     if (mediaProvider?.stdin.writable) mediaProvider.stdin.write(`${JSON.stringify({ action: 'setGameMode', enabled })}\n`);
@@ -441,6 +463,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (pointerTimer) clearInterval(pointerTimer);
+  if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
   if (updateWatchdog) clearTimeout(updateWatchdog);
   for (const timer of reminderTimers.values()) clearTimeout(timer);
   reminderTimers.clear();

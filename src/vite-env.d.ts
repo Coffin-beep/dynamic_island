@@ -72,6 +72,7 @@ interface Window {
     setOffsetY: (offset: number) => void;
     setGameMode: (enabled: boolean) => void;
     mediaCommand: (action: 'playPause' | 'next' | 'previous') => void;
+    setVolume: (value: number) => void;
     onTranslateHotkey: (callback: (payload: { text?: string; error?: string }) => void) => () => void;
     onToggleExpanded: (callback: () => void) => () => void;
     onOpenSettings: (callback: () => void) => () => void;
@@ -79,6 +80,7 @@ interface Window {
     onOpenReminders: (callback: () => void) => () => void;
     onMedia: (callback: (payload: MediaState) => void) => () => void;
     onMediaTimeline: (callback: (payload: Partial<MediaState>) => void) => () => void;
+    onVolume: (callback: (payload: { value?: number; available?: boolean; message?: string }) => void) => () => void;
     onMetrics: (callback: (payload: SystemMetrics) => void) => () => void;
     onProviderStatus: (callback: (payload: ProviderStatus) => void) => () => void;
     onUpdateStatus: (callback: (payload: UpdateStatus) => void) => () => void;
