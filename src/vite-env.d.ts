@@ -25,6 +25,16 @@ interface ProviderStatus {
   metricsAvailable?: boolean;
   reason?: string;
 }
+interface Reminder {
+  id: string;
+  text: string;
+  dueAt: number;
+  state: 'scheduled' | 'due';
+}
+interface TranslationResult {
+  text?: string;
+  error?: string;
+}
 interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'downloaded' | 'error' | 'dev-mode';
   version?: string;
@@ -50,15 +60,23 @@ interface Window {
     writeSettings: (settings: IslandSettings) => Promise<boolean>;
     checkForUpdates: () => Promise<UpdateStatus>;
     getUpdateStatus: () => Promise<UpdateStatus>;
+    translateText: (text: string) => Promise<TranslationResult>;
+    listReminders: () => Promise<Reminder[]>;
+    createReminder: (text: string, minutes: number) => Promise<Reminder[]>;
+    resolveReminder: (id: string) => Promise<Reminder[]>;
+    snoozeReminder: (id: string) => Promise<Reminder[]>;
     installUpdate: () => void;
     setClickThrough: (enabled: boolean) => void;
+    setCapsuleBounds: (bounds: { left: number; right: number; top: number; bottom: number }) => void;
     setExpanded: (expanded: boolean) => void;
     setOffsetY: (offset: number) => void;
     setGameMode: (enabled: boolean) => void;
     mediaCommand: (action: 'playPause' | 'next' | 'previous') => void;
-    onTranslateHotkey: (callback: () => void) => () => void;
+    onTranslateHotkey: (callback: (payload: { text?: string; error?: string }) => void) => () => void;
     onToggleExpanded: (callback: () => void) => () => void;
     onOpenSettings: (callback: () => void) => () => void;
+    onReminders: (callback: (payload: Reminder[]) => void) => () => void;
+    onOpenReminders: (callback: () => void) => () => void;
     onMedia: (callback: (payload: MediaState) => void) => () => void;
     onMediaTimeline: (callback: (payload: Partial<MediaState>) => void) => () => void;
     onMetrics: (callback: (payload: SystemMetrics) => void) => () => void;
