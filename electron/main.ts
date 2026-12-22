@@ -23,6 +23,11 @@ let latestMediaState: Record<string, unknown> = { available: false };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
 const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
+const clampOffset = (value: unknown) => Math.max(-12, Math.min(56, Number.isFinite(Number(value)) ? Number(value) : 0));
+function readSavedOffsetY() {
+  try { return clampOffset(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).offsetY); }
+  catch { return 0; }
+}
 
 function sendToRenderer(channel: string, payload?: unknown) {
   if (island && !island.isDestroyed()) island.webContents.send(channel, payload);
@@ -34,7 +39,7 @@ function createIsland() {
   island = new BrowserWindow({
     width, height: 520,
     x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
-    y: display.workArea.y + 6,
+    y: display.workArea.y + 16 + readSavedOffsetY(),
     frame: false, transparent: true, resizable: false, movable: false,
     alwaysOnTop: true, skipTaskbar: true, focusable: false,
     hasShadow: false, show: false,
@@ -112,6 +117,7 @@ function startWindowsProvider() {
           const pid = Number(data.foregroundPid || 0);
           if (gameMode && pid && pid !== presentMonPid) startPresentMon(pid);
         } else if (data.type === 'media') { latestMediaState = data; sendToRenderer('island:media', data); }
+        else if (data.type === 'media-timeline') { latestMediaState = { ...latestMediaState, ...data }; sendToRenderer('island:media-timeline', data); }
         else if (data.type === 'provider') { latestProviderStatus = data; sendToRenderer('island:provider-status', data); }
       } catch { /* ignore incomplete/non-JSON provider output */ }
     }
@@ -276,6 +282,11 @@ app.whenReady().then(() => {
   ipcMain.handle('updates:status', () => latestUpdateStatus);
   ipcMain.on('island:click-through', (_event, enabled: boolean) => island?.setIgnoreMouseEvents(enabled, { forward: true }));
   ipcMain.on('island:expanded', (_event, value: boolean) => { expanded = value; if (value) island?.setIgnoreMouseEvents(false); });
+  ipcMain.on('island:offset-y', (_event, value: number) => {
+    const display = screen.getPrimaryDisplay();
+    const offset = clampOffset(value);
+    if (island && !island.isDestroyed()) island.setPosition(island.getBounds().x, display.workArea.y + 16 + offset);
+  });
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
   ipcMain.on('island:game-mode', (_event, enabled: boolean) => {
     gameMode = enabled;
