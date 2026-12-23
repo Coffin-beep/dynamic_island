@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
-const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true };
+const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true, gameHudEnabled: false, gameHudCorner: 'top-right', gameHudDisplay: 'metrics' };
 const quotes = [
   'Маленький шаг — тоже движение.',
   'Пауза — часть хорошего ритма.',
@@ -23,6 +23,8 @@ const themes: { id: Theme; label: string; icon: typeof Moon; color: string }[] =
 
 function App() {
   const [settings, setSettings] = useState<IslandSettings>(defaults);
+  const [settingsLoaded, setSettingsLoaded] = useState(() => !window.islandBridge?.isDesktop);
+  const settingsRef = useRef(settings);
   const [expanded, setExpanded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -57,14 +59,16 @@ function App() {
 
   useEffect(() => {
     const bridge = window.islandBridge;
-    if (bridge?.isDesktop) bridge.readSettings().then(saved => saved && setSettings({ ...defaults, ...saved }));
+    if (bridge?.isDesktop) bridge.readSettings().then(saved => {
+      if (saved) { const next = { ...defaults, ...saved }; settingsRef.current = next; setSettings(next); }
+    }).catch(() => undefined).finally(() => setSettingsLoaded(true));
     let clockId: number | undefined;
     const clockTimeout = window.setTimeout(() => {
       setClock(new Date());
       clockId = window.setInterval(() => setClock(new Date()), 60_000);
     }, 60_000 - (Date.now() % 60_000));
     const unsubscribers = bridge ? [
-      bridge.onMedia(setMedia), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(setMetrics), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(setReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
+      bridge.onMedia(setMedia), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(setReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
     ] : [];
     bridge?.getUpdateStatus().then(setUpdateStatus).catch(() => undefined);
     bridge?.listReminders().then(setReminders).catch(() => undefined);
@@ -97,36 +101,57 @@ function App() {
     return () => window.clearInterval(id);
   }, [timerOn]);
 
-  useEffect(() => { window.islandBridge?.setExpanded(expanded); }, [expanded]);
-  useEffect(() => { window.islandBridge?.setOffsetY(settings.offsetY); }, [settings.offsetY]);
-  useEffect(() => { window.islandBridge?.setGameMode(activeTab === 'game'); }, [activeTab]);
+  useEffect(() => { if (settingsLoaded) window.islandBridge?.setExpanded(expanded); }, [expanded, settingsLoaded]);
+  useEffect(() => { if (settingsLoaded) window.islandBridge?.setOffsetY(settings.offsetY); }, [settings.offsetY, settingsLoaded]);
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    const metricsEnabled = settings.gameHudEnabled ? settings.gameHudDisplay === 'metrics' : activeTab === 'game';
+    window.islandBridge?.setGameMode(metricsEnabled);
+  }, [activeTab, settings.gameHudEnabled, settings.gameHudDisplay, settingsLoaded]);
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    window.islandBridge?.setGameHud({ gameHudEnabled: settings.gameHudEnabled, gameHudCorner: settings.gameHudCorner, gameHudDisplay: settings.gameHudDisplay });
+  }, [settings.gameHudEnabled, settings.gameHudCorner, settings.gameHudDisplay, settingsLoaded]);
+  useEffect(() => {
+    if (settingsLoaded && settings.gameHudEnabled) { setExpanded(false); setSettingsOpen(false); }
+  }, [settings.gameHudEnabled, settingsLoaded]);
   useEffect(() => {
     const bridge = window.islandBridge;
     if (!bridge) return;
     const unsubscribers = [
       bridge.onTranslateHotkey(payload => {
-        setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(true); setReminderOpen(false);
+        disableGameHud(); setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(true); setReminderOpen(false);
         if (payload.text) {
           setTranslationInput(payload.text);
           setTranslationError('');
           void translateSelectedText(payload.text);
         } else setTranslationError(payload.error || 'Выделите текст для перевода.');
       }),
-      bridge.onToggleExpanded(() => setExpanded(value => !value)),
-      bridge.onOpenSettings(() => { setExpanded(true); setSettingsOpen(true); }),
-      bridge.onOpenReminders(() => { setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(false); setReminderOpen(true); }),
+      bridge.onToggleExpanded(() => {
+        if (settingsRef.current.gameHudEnabled) { disableGameHud(); setExpanded(true); setSettingsOpen(true); setActiveTab('overview'); }
+        else setExpanded(value => !value);
+      }),
+      bridge.onOpenSettings(() => { disableGameHud(); setExpanded(true); setSettingsOpen(true); setActiveTab('overview'); }),
+      bridge.onOpenReminders(() => { disableGameHud(); setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(false); setReminderOpen(true); }),
     ];
     return () => unsubscribers.forEach(unsubscribe => unsubscribe());
   }, []);
 
   useEffect(() => {
+    if (settings.gameHudEnabled) return;
     const id = window.setInterval(() => setQuoteIndex(index => (index + 1) % quotes.length), 35_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [settings.gameHudEnabled]);
 
   const persist = (next: IslandSettings) => {
+    settingsRef.current = next;
     setSettings(next);
     window.islandBridge?.writeSettings(next);
+  };
+  const disableGameHud = () => {
+    const current = settingsRef.current;
+    if (!current.gameHudEnabled) return;
+    persist({ ...current, gameHudEnabled: false });
   };
   const openTranslation = () => {
     setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(true); setReminderOpen(false); setTranslationError('');
@@ -190,10 +215,12 @@ function App() {
   const startTimer = () => { if (!seconds) setSeconds(5 * 60); setTimerOn(v => !v); };
   const dueReminder = reminders.find(reminder => reminder.state === 'due');
 
+  if (!settingsLoaded) return null;
+
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
-      {settings.snow && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${7 + (i % 5)}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}<span className="seasonal-lights"><i /><i /><i /><i /><i /><i /></span></div>}
-      <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
+      {settings.snow && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${7 + (i % 5)}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}<span className="seasonal-lights"><i /><i /><i /><i /><i /><i /></span></div>}
+      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
         <button className="capsule" onClick={() => setExpanded(v => !v)} aria-label="Раскрыть Dynamic Island">
           <span className="capsule-led"><span className="live-dot" /></span>
           <span className="capsule-time">{time}</span>
@@ -216,6 +243,9 @@ function App() {
               <div className="settings-row"><div className="setting-label">Акцентный цвет<span>цвет деталей интерфейса</span></div><div className="color-presets">{['#a7f36a', '#82c8ff', '#d4a7ff', '#ff9a81', '#ffc96b'].map(c => <button aria-label={`Цвет ${c}`} key={c} onClick={() => update('accent', c)} className={`color-dot ${settings.accent === c ? 'picked' : ''}`} style={{ '--swatch': c } as React.CSSProperties} />)}</div></div>
               <div className="settings-row slider-row"><div className="setting-label">Скругление<span>форма капсулы и карточек</span></div><div className="slider-wrap"><input aria-label="Скругление" type="range" min="8" max="22" value={settings.radius} onChange={e => update('radius', Number(e.target.value))} /><span>{settings.radius}px</span></div></div>
               <div className="settings-row slider-row"><div className="setting-label">Положение острова<span>выше или ниже у верхнего края</span></div><div className="slider-wrap"><input aria-label="Положение острова" type="range" min="-12" max="56" value={settings.offsetY} onChange={e => update('offsetY', Number(e.target.value))} /><span>{settings.offsetY > 0 ? `+${settings.offsetY}` : settings.offsetY}px</span></div></div>
+              <div className="settings-row"><div className="setting-label">Игровой мини-HUD<span>компактный оверлей в углу экрана</span></div><input className="hud-toggle" type="checkbox" checked={settings.gameHudEnabled} onChange={e => update('gameHudEnabled', e.target.checked)} /></div>
+              <div className="settings-row"><div className="setting-label">Угол игрового HUD<span>куда закрепить прямоугольник</span></div><select className="settings-select" value={settings.gameHudCorner} onChange={e => update('gameHudCorner', e.target.value as IslandSettings['gameHudCorner'])}><option value="top-left">Сверху слева</option><option value="top-right">Сверху справа</option><option value="bottom-left">Снизу слева</option><option value="bottom-right">Снизу справа</option></select></div>
+              <div className="settings-row"><div className="setting-label">Что показывать<span>метрики игры или часы</span></div><select className="settings-select" value={settings.gameHudDisplay} onChange={e => update('gameHudDisplay', e.target.value as IslandSettings['gameHudDisplay'])}><option value="metrics">FPS · CPU · GPU</option><option value="clock">Часы и дата</option></select></div>
               <div className="settings-toggles"><label><span><Snowflake size={15} /> Сезонные эффекты</span><input type="checkbox" checked={settings.snow} onChange={e => update('snow', e.target.checked)} /></label><label><span><Sparkles size={15} /> Раскрывать при наведении</span><input type="checkbox" checked={settings.autoExpand} onChange={e => update('autoExpand', e.target.checked)} /></label></div>
               <div className="update-card"><div><div className="setting-label">Обновление приложения</div><span className="update-status">{updateStatus.state === 'checking' ? 'Проверяем релиз на GitHub · до 25 секунд…' : updateStatus.state === 'available' ? `Найдена версия ${updateStatus.version || ''} · запускаем загрузку` : updateStatus.state === 'downloading' ? `Загрузка · ${updateStatus.percent || 0}% (${Math.ceil((updateStatus.transferred || 0) / 1048576)} / ${Math.ceil((updateStatus.total || 0) / 1048576)} МБ)` : updateStatus.state === 'downloaded' ? `Версия ${updateStatus.version || ''} готова к установке` : updateStatus.state === 'current' ? `Уже установлена актуальная версия ${updateStatus.currentVersion || updateStatus.version || ''}` : updateStatus.state === 'error' ? (updateStatus.message || 'Не удалось проверить обновления') : updateStatus.state === 'dev-mode' ? 'Обновление доступно в установленной версии' : 'Нажмите «Проверить», чтобы найти и скачать релиз'}</span></div><button className="update-button" disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available'} onClick={() => updateStatus.state === 'downloaded' ? window.islandBridge?.installUpdate() : void checkForUpdates()}>{updateStatus.state === 'downloaded' ? 'Перезапустить' : updateStatus.state === 'downloading' ? `${updateStatus.percent || 0}%` : updateStatus.state === 'available' ? 'Подготовка…' : updateStatus.state === 'checking' ? 'Проверяем…' : 'Проверить'}</button></div>
               <div className="settings-foot">Параметры и обновления управляются самим приложением</div>
@@ -235,14 +265,26 @@ function App() {
                 {notice && <div className="notice-inline"><Check size={14} />{notice}<button onClick={() => setNotice('')}><X size={13} /></button></div>}
                 <button className="hint-link" onClick={openTranslation}><Languages size={13} /> Открыть перевод <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>T</kbd><ArrowUpRight size={12} /></button>
               </div>}
-              {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
+              {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span><button className="game-hud-enable" onClick={() => update('gameHudEnabled', true)}>В угол <ArrowUpRight size={13} /></button></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
               {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">Фокус-сессия</span><h2>{timerOn ? 'Хороший темп.' : 'Время для фокуса.'}</h2><p>Запустите таймер — обратный отсчёт появится в компактной капсуле.</p></div><div className="timer-face"><div className="timer-face-inner"><span>{fmt(seconds || 300)}</span><small>Минуты · секунды</small></div></div><div className="timer-actions"><button className="timer-adjust" onClick={() => setSeconds(s => Math.max(60, (s || 300) - 60))}><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" onClick={() => setSeconds(s => (s || 300) + 60)}><Plus size={15} /> 1 мин</button></div></div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.1</span></footer>
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.2</span></footer>
             </>
           )}
         </div>
-      </section>
+      </section>}
     </main>
+  );
+}
+
+function GameHud({ corner, display, time, date, metrics }: { corner: IslandSettings['gameHudCorner']; display: IslandSettings['gameHudDisplay']; time: string; date: string; metrics: SystemMetrics }) {
+  const fps = metrics.fpsAvailable && metrics.fps != null ? String(metrics.fps) : '—';
+  const cpu = metrics.cpu == null ? '—' : String(Math.round(metrics.cpu));
+  const gpu = metrics.gpu == null ? '—' : String(Math.round(metrics.gpu));
+  return (
+    <section className={`game-hud corner-${corner}`} aria-label="Игровой мини-HUD">
+      <header><span className="game-hud-brand" title="Откройте настройки из системного трея"><i /> Dynamic Island · GAME</span><span className="game-hud-hint">настройки · в трее</span></header>
+      {display === 'clock' ? <div className="game-hud-clock"><strong>{time}</strong><span>{date}</span></div> : <div className="game-hud-metrics"><div><span>FPS</span><strong>{fps}</strong></div><div><span>CPU</span><strong>{cpu}<small>%</small></strong></div><div><span>GPU</span><strong>{gpu}<small>%</small></strong></div></div>}
+    </section>
   );
 }
 

@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('islandBridge', {
   setExpanded: (expanded: boolean) => ipcRenderer.send('island:expanded', expanded),
   setOffsetY: (offset: number) => ipcRenderer.send('island:offset-y', offset),
   setGameMode: (enabled: boolean) => ipcRenderer.send('island:game-mode', enabled),
+  setGameHud: (settings: unknown) => ipcRenderer.send('island:game-hud', settings),
   mediaCommand: (action: 'playPause' | 'next' | 'previous') => ipcRenderer.send('island:media-command', action),
   setVolume: (value: number) => ipcRenderer.send('island:set-volume', value),
   onTranslateHotkey: (callback: (payload: { text?: string; error?: string }) => void) => subscribe('island:translate-hotkey', callback),
