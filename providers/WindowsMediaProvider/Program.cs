@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Management;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
@@ -22,6 +23,7 @@ internal static class Program
     private static int _metricTick;
     private static int _volumeTick;
     private static double? _lastVolume;
+    private static int _foregroundPid = -1;
     private static bool _hasMediaState;
     private static string _lastMediaKey = string.Empty;
     private static bool _lastPlaying;
@@ -46,10 +48,11 @@ internal static class Program
         do
         {
             await UpdateMedia(manager);
+            await UpdateForegroundApp();
             if (_gameMode)
             {
                 await UpdateMetrics(++_metricTick % 2 == 0);
-                await Emit(new { type = "metrics", cpu = _cpu, gpu = _gpu, ram = GetRamUsage(), ping = _ping, fps = (double?)null, fpsAvailable = false, foregroundPid = GetForegroundPid() });
+                await Emit(new { type = "metrics", cpu = _cpu, gpu = _gpu, ram = GetRamUsage(), ping = _ping, fps = (double?)null, fpsAvailable = false, foregroundPid = _foregroundPid });
             }
             if (++_volumeTick % 3 == 0) await UpdateVolume();
         } while (await timer.WaitForNextTickAsync());
@@ -256,6 +259,17 @@ internal static class Program
             }
             catch { _ping = null; }
         }
+    }
+
+    private static async Task UpdateForegroundApp()
+    {
+        var pid = GetForegroundPid();
+        if (pid == _foregroundPid) return;
+        _foregroundPid = pid;
+        string? name = null;
+        try { using var process = Process.GetProcessById(pid); name = process.ProcessName; }
+        catch { /* The foreground window may close while its process is being queried. */ }
+        await Emit(new { type = "foreground-app", pid, name });
     }
 
     private static int GetForegroundPid()

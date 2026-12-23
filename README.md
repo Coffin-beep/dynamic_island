@@ -4,7 +4,7 @@
 
 ## Что работает
 
-- Прозрачный always-on-top остров, не принимающий фокус; click-through вне капсулы и для игрового мини-HUD, чтобы оверлей не перехватывал управление игрой; настройки HUD доступны из системного трея.
+- Прозрачный always-on-top остров, не принимающий фокус; click-through вне капсулы и для игрового мини-HUD, чтобы оверлей не перехватывал управление игрой. При активном Chrome, Edge, Firefox и других поддерживаемых браузерах остров автоматически опускается ниже панели вкладок; режим можно отключить в настройках.
 - Системный медиаплеер Windows через `GlobalSystemMediaTransportControlsSessionManager`: трек/исполнитель/альбом, позиция, Play/Pause/Next/Previous. Команды обрабатываются независимо от секундного опроса состояния. Громкость регулируется напрямую через Windows Core Audio.
 - Игровой экран: CPU, RAM, GPU (если Windows предоставляет GPU Engine performance counters), ping и FPS активного окна через включённый в поставку PresentMon 2.6.1. Включаемый мини-HUD закрепляется в любом углу экрана и показывает FPS/CPU/GPU либо часы; в режиме часов игровые метрики не опрашиваются.
 - Снег и мерцающая гирлянда с CSS-анимацией, настраиваемая геометрия и темы; обложка альбома отображается и в карточке, и в компактной капсуле.
@@ -24,7 +24,7 @@ Invoke-WebRequest https://github.com/GameTechDev/PresentMon/releases/download/v2
 npm run dist:win
 ```
 
-NSIS setup появится в `release/Dynamic-Island-Setup-0.3.2.exe`. На Windows CI эти шаги выполняются workflow `.github/workflows/windows-installer.yml`. На push/PR он прикладывает установщик как Actions artifact на 14 дней; опубликованный релиз автоматически получает установщик и updater-метаданные.
+NSIS setup появится в `release/Dynamic-Island-Setup-0.3.3.exe`. На Windows CI эти шаги выполняются workflow `.github/workflows/windows-installer.yml`. На push/PR он прикладывает установщик как Actions artifact на 14 дней; опубликованный релиз автоматически получает установщик и updater-метаданные.
 
 ## Запуск UI / desktop dev
 
