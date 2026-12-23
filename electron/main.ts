@@ -77,7 +77,7 @@ function repositionStandardIsland() {
 
 function gameHudBounds(corner = gameHudCorner, display = screen.getPrimaryDisplay()) {
   const width = 260;
-  const height = 66;
+  const height = 76;
   const padding = 18;
   const left = corner.endsWith('left');
   const top = corner.startsWith('top');
