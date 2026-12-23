@@ -12,11 +12,12 @@
 .seasonal .panel-topline, .seasonal .tabs, .seasonal .panel-footer { border-color: rgba(198,215,190,.1); }
 .seasonal .brand-glyph { border-color: #b7d1a6; box-shadow: 0 0 14px rgba(151,194,139,.12); }
 .seasonal .brand-glyph span { background: #b7d1a6; }
-.seasonal .seasonal-lights { top: 2px; width: min(390px, 78%); height: 27px; opacity: .9; }
-.seasonal .seasonal-lights::before { display: none; }
-.seasonal .seasonal-lights i { position: relative; z-index: 1; width: 5px; height: 5px; background: #e4c77f; box-shadow: 0 0 8px rgba(228,199,127,.58); animation: seasonal-glow 3.2s ease-in-out infinite alternate; }
-.seasonal .seasonal-lights i:nth-child(2n) { background: #a9c98f; box-shadow: 0 0 8px rgba(169,201,143,.48); animation-delay: .8s; }
-.seasonal .seasonal-lights i:nth-child(3n) { background: #d88978; box-shadow: 0 0 8px rgba(216,137,120,.45); animation-delay: 1.5s; }
+.seasonal .seasonal-lights { top: 0; width: min(330px, 72%); height: 28px; opacity: .92; align-items: flex-start; }
+.seasonal .seasonal-lights::before { content: ""; position: absolute; left: 4%; top: 4px; width: 92%; height: 13px; border-top: 1px solid rgba(224,197,139,.24); border-radius: 50%; transform: rotate(-.5deg); }
+.seasonal .seasonal-lights i { --bulb: #f0ce83; --delay: 0s; position: relative; z-index: 1; width: 6px; height: 8px; margin-top: 8px; border-radius: 45% 45% 55% 55%; background: var(--bulb); box-shadow: 0 0 3px 1px color-mix(in srgb, var(--bulb) 50%, transparent), 0 0 8px color-mix(in srgb, var(--bulb) 38%, transparent); animation: seasonal-bulb-glow 2.8s ease-in-out var(--delay) infinite alternate; }
+.seasonal .seasonal-lights i::before { content: ""; position: absolute; left: 2.5px; top: -5px; width: 1px; height: 5px; background: rgba(210,196,158,.42); }
+.seasonal .seasonal-lights i:nth-child(2n) { --bulb: #b4d39a; --delay: .55s; }
+.seasonal .seasonal-lights i:nth-child(3n) { --bulb: #e69a86; --delay: 1.1s; }
 .seasonal .snow-layer>i { opacity: .55; box-shadow: 0 0 6px rgba(210,231,231,.38); }
 .seasonal .overview-quote { border-color: rgba(174,202,160,.15); background: linear-gradient(110deg, rgba(82,120,91,.12), rgba(199,166,100,.045)); }
 .seasonal .overview-quote>svg { color: #c5d7a5; }
@@ -25,5 +26,5 @@
 .theme-light.seasonal .overview-quote { background: linear-gradient(110deg, rgba(75,125,82,.07), rgba(191,153,78,.05)); border-color: rgba(70,103,74,.15); }
 .theme-light.seasonal .overview-quote p { color: #39473a; }
 .theme-light.seasonal .overview-quote span { color: #68776a; }
-@keyframes seasonal-glow { from { opacity: .52; filter: brightness(.85); } to { opacity: 1; filter: brightness(1.1); } }
+@keyframes seasonal-bulb-glow { from { opacity: .72; filter: brightness(.92); transform: scale(.96); } to { opacity: 1; filter: brightness(1.18); transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .seasonal .seasonal-lights i, .seasonal .snow-layer>i { animation: none !important; } }
