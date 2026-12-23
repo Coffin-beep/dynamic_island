@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('islandBridge', {
   setOffsetY: (offset: number) => ipcRenderer.send('island:offset-y', offset),
   setGameMode: (enabled: boolean) => ipcRenderer.send('island:game-mode', enabled),
   setGameHud: (settings: unknown) => ipcRenderer.send('island:game-hud', settings),
+  setGameHudControlBounds: (bounds: { left: number; top: number; right: number; bottom: number }) => ipcRenderer.send('island:game-hud-control-bounds', bounds),
   setBrowserSafeMode: (enabled: boolean) => ipcRenderer.send('island:browser-safe-mode', enabled),
   mediaCommand: (action: 'playPause' | 'next' | 'previous') => ipcRenderer.send('island:media-command', action),
   setVolume: (value: number) => ipcRenderer.send('island:set-volume', value),

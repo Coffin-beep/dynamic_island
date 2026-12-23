@@ -27,6 +27,7 @@ function App() {
   const settingsRef = useRef(settings);
   const [expanded, setExpanded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'appearance' | 'behavior' | 'updates'>('appearance');
   const [playing, setPlaying] = useState(false);
   const [media, setMedia] = useState<MediaState>({ available: false });
   const [metrics, setMetrics] = useState<SystemMetrics>({ cpu: null, gpu: null, ram: null, ping: null, fps: null, fpsAvailable: false });
@@ -223,7 +224,7 @@ function App() {
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
       {settings.snow && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${7 + (i % 5)}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}<span className="seasonal-lights"><i /><i /><i /><i /><i /><i /></span></div>}
-      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
+      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
         <button className="capsule" onClick={() => setExpanded(v => !v)} aria-label="Раскрыть Dynamic Island">
           <span className="capsule-led"><span className="live-dot" /></span>
           <span className="capsule-time">{time}</span>
@@ -241,18 +242,35 @@ function App() {
           </header>
           {settingsOpen ? (
             <div className="settings-view">
-              <div className="section-heading"><div><span className="eyebrow">Внешний вид и поведение</span><h2>Настроить остров</h2></div><button className="text-button" onClick={() => persist(defaults)}>Сбросить</button></div>
-              <div className="setting-block"><div className="setting-label">Оформление <span>выберите настроение</span></div><div className="theme-grid">{themes.map(t => { const Icon = t.icon; return <button key={t.id} onClick={() => update('theme', t.id)} className={`theme-option ${settings.theme === t.id ? 'selected' : ''}`}><span className="theme-swatch" style={{ background: t.color }}><Icon size={15} /></span>{t.label}{settings.theme === t.id && <Check size={13} className="theme-check" />}</button>; })}</div></div>
-              <div className="settings-row"><div className="setting-label">Акцентный цвет<span>цвет деталей интерфейса</span></div><div className="color-presets">{['#a7f36a', '#82c8ff', '#d4a7ff', '#ff9a81', '#ffc96b'].map(c => <button aria-label={`Цвет ${c}`} key={c} onClick={() => update('accent', c)} className={`color-dot ${settings.accent === c ? 'picked' : ''}`} style={{ '--swatch': c } as React.CSSProperties} />)}</div></div>
-              <div className="settings-row slider-row"><div className="setting-label">Скругление<span>форма капсулы и карточек</span></div><div className="slider-wrap"><input aria-label="Скругление" type="range" min="8" max="22" value={settings.radius} onChange={e => update('radius', Number(e.target.value))} /><span>{settings.radius}px</span></div></div>
-              <div className="settings-row slider-row"><div className="setting-label">Положение острова<span>выше или ниже у верхнего края</span></div><div className="slider-wrap"><input aria-label="Положение острова" type="range" min="-12" max="56" value={settings.offsetY} onChange={e => update('offsetY', Number(e.target.value))} /><span>{settings.offsetY > 0 ? `+${settings.offsetY}` : settings.offsetY}px</span></div></div>
-              <div className="settings-row"><div className="setting-label">Режим для браузера<span>автоматически опускать остров ниже панели браузера</span></div><input className="hud-toggle" type="checkbox" checked={settings.browserSafeMode} onChange={e => update('browserSafeMode', e.target.checked)} /></div>
-              <div className="settings-row"><div className="setting-label">Игровой мини-HUD<span>компактный оверлей в углу экрана</span></div><input className="hud-toggle" type="checkbox" checked={settings.gameHudEnabled} onChange={e => update('gameHudEnabled', e.target.checked)} /></div>
-              <div className="settings-row"><div className="setting-label">Угол игрового HUD<span>куда закрепить прямоугольник</span></div><select className="settings-select" value={settings.gameHudCorner} onChange={e => update('gameHudCorner', e.target.value as IslandSettings['gameHudCorner'])}><option value="top-left">Сверху слева</option><option value="top-right">Сверху справа</option><option value="bottom-left">Снизу слева</option><option value="bottom-right">Снизу справа</option></select></div>
-              <div className="settings-row"><div className="setting-label">Что показывать<span>метрики игры или часы</span></div><select className="settings-select" value={settings.gameHudDisplay} onChange={e => update('gameHudDisplay', e.target.value as IslandSettings['gameHudDisplay'])}><option value="metrics">FPS · CPU · GPU</option><option value="clock">Часы и дата</option></select></div>
-              <div className="settings-toggles"><label><span><Snowflake size={15} /> Сезонные эффекты</span><input type="checkbox" checked={settings.snow} onChange={e => update('snow', e.target.checked)} /></label><label><span><Sparkles size={15} /> Раскрывать при наведении</span><input type="checkbox" checked={settings.autoExpand} onChange={e => update('autoExpand', e.target.checked)} /></label></div>
-              <div className="update-card"><div><div className="setting-label">Обновление приложения</div><span className="update-status">{updateStatus.state === 'checking' ? 'Проверяем релиз на GitHub · до 25 секунд…' : updateStatus.state === 'available' ? `Найдена версия ${updateStatus.version || ''} · запускаем загрузку` : updateStatus.state === 'downloading' ? `Загрузка · ${updateStatus.percent || 0}% (${Math.ceil((updateStatus.transferred || 0) / 1048576)} / ${Math.ceil((updateStatus.total || 0) / 1048576)} МБ)` : updateStatus.state === 'downloaded' ? `Версия ${updateStatus.version || ''} готова к установке` : updateStatus.state === 'current' ? `Уже установлена актуальная версия ${updateStatus.currentVersion || updateStatus.version || ''}` : updateStatus.state === 'error' ? (updateStatus.message || 'Не удалось проверить обновления') : updateStatus.state === 'dev-mode' ? 'Обновление доступно в установленной версии' : 'Нажмите «Проверить», чтобы найти и скачать релиз'}</span></div><button className="update-button" disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available'} onClick={() => updateStatus.state === 'downloaded' ? window.islandBridge?.installUpdate() : void checkForUpdates()}>{updateStatus.state === 'downloaded' ? 'Перезапустить' : updateStatus.state === 'downloading' ? `${updateStatus.percent || 0}%` : updateStatus.state === 'available' ? 'Подготовка…' : updateStatus.state === 'checking' ? 'Проверяем…' : 'Проверить'}</button></div>
-              <div className="settings-foot">Параметры и обновления управляются самим приложением</div>
+              <div className="settings-heading"><div><span className="eyebrow">ПЕРСОНАЛИЗАЦИЯ</span><h2>Настройки</h2></div><button className="text-button" onClick={() => persist(defaults)}>Сбросить</button></div>
+              <div className="settings-tabs" role="tablist" aria-label="Разделы настроек">
+                <button role="tab" aria-selected={settingsTab === 'appearance'} className={settingsTab === 'appearance' ? 'active' : ''} onClick={() => setSettingsTab('appearance')}>Внешний вид</button>
+                <button role="tab" aria-selected={settingsTab === 'behavior'} className={settingsTab === 'behavior' ? 'active' : ''} onClick={() => setSettingsTab('behavior')}>Поведение</button>
+                <button role="tab" aria-selected={settingsTab === 'updates'} className={settingsTab === 'updates' ? 'active' : ''} onClick={() => setSettingsTab('updates')}>Обновление</button>
+              </div>
+              <div className="settings-content">
+                {settingsTab === 'appearance' && <>
+                  <div className="setting-block"><div className="setting-label">Тема <span>выберите оформление острова</span></div><div className="theme-grid">{themes.map(t => { const Icon = t.icon; return <button key={t.id} onClick={() => update('theme', t.id)} className={`theme-option ${settings.theme === t.id ? 'selected' : ''}`}><span className="theme-swatch" style={{ background: t.color }}><Icon size={15} /></span>{t.label}{settings.theme === t.id && <Check size={13} className="theme-check" />}</button>; })}</div></div>
+                  <div className="settings-row"><div className="setting-label">Акцентный цвет<span>цвет деталей интерфейса</span></div><div className="color-presets">{['#a7f36a', '#82c8ff', '#d4a7ff', '#ff9a81', '#ffc96b'].map(c => <button aria-label={`Цвет ${c}`} key={c} onClick={() => update('accent', c)} className={`color-dot ${settings.accent === c ? 'picked' : ''}`} style={{ '--swatch': c } as React.CSSProperties} />)}</div></div>
+                  <div className="settings-row slider-row"><div className="setting-label">Скругление<span>форма капсулы и карточек</span></div><div className="slider-wrap"><input aria-label="Скругление" type="range" min="8" max="22" value={settings.radius} onChange={e => update('radius', Number(e.target.value))} /><span>{settings.radius}px</span></div></div>
+                </>}
+                {settingsTab === 'behavior' && <>
+                  <div className="settings-group-label">Обычный остров</div>
+                  <div className="settings-row slider-row"><div className="setting-label">Положение<span>отступ от верхнего края</span></div><div className="slider-wrap"><input aria-label="Положение острова" type="range" min="-12" max="56" value={settings.offsetY} onChange={e => update('offsetY', Number(e.target.value))} /><span>{settings.offsetY > 0 ? `+${settings.offsetY}` : settings.offsetY}px</span></div></div>
+                  <div className="settings-row"><div className="setting-label">Браузерный режим<span>сдвигать ниже панели вкладок</span></div><input className="hud-toggle" type="checkbox" checked={settings.browserSafeMode} onChange={e => update('browserSafeMode', e.target.checked)} /></div>
+                  <div className="settings-toggles"><label><span><Snowflake size={15} /> Сезонные эффекты</span><input type="checkbox" checked={settings.snow} onChange={e => update('snow', e.target.checked)} /></label><label><span><Sparkles size={15} /> Раскрывать при наведении</span><input type="checkbox" checked={settings.autoExpand} onChange={e => update('autoExpand', e.target.checked)} /></label></div>
+                  <div className="settings-group-label settings-group-spaced">Игровой мини-HUD</div>
+                  <div className="settings-row"><div className="setting-label">Показывать игровой HUD<span>компактная панель в углу</span></div><input className="hud-toggle" type="checkbox" checked={settings.gameHudEnabled} onChange={e => update('gameHudEnabled', e.target.checked)} /></div>
+                  <div className="settings-row"><div className="setting-label">Угол экрана<span>место закрепления</span></div><select className="settings-select" value={settings.gameHudCorner} onChange={e => update('gameHudCorner', e.target.value as IslandSettings['gameHudCorner'])}><option value="top-left">Сверху слева</option><option value="top-right">Сверху справа</option><option value="bottom-left">Снизу слева</option><option value="bottom-right">Снизу справа</option></select></div>
+                  <div className="settings-row"><div className="setting-label">Содержимое<span>игровые метрики или часы</span></div><select className="settings-select" value={settings.gameHudDisplay} onChange={e => update('gameHudDisplay', e.target.value as IslandSettings['gameHudDisplay'])}><option value="metrics">FPS · CPU · GPU</option><option value="clock">Часы и дата</option></select></div>
+                </>}
+                {settingsTab === 'updates' && <>
+                  <div className="settings-group-label">Версия приложения</div>
+                  <p className="settings-description">Проверка обновлений для Dynamic Island Desktop.</p>
+                  <div className="update-card"><div><div className="setting-label">Обновление приложения</div><span className="update-status">{updateStatus.state === 'checking' ? 'Проверяем релиз на GitHub · до 25 секунд…' : updateStatus.state === 'available' ? `Найдена версия ${updateStatus.version || ''} · запускаем загрузку` : updateStatus.state === 'downloading' ? `Загрузка · ${updateStatus.percent || 0}% (${Math.ceil((updateStatus.transferred || 0) / 1048576)} / ${Math.ceil((updateStatus.total || 0) / 1048576)} МБ)` : updateStatus.state === 'downloaded' ? `Версия ${updateStatus.version || ''} готова к установке` : updateStatus.state === 'current' ? `Уже установлена актуальная версия ${updateStatus.currentVersion || updateStatus.version || ''}` : updateStatus.state === 'error' ? (updateStatus.message || 'Не удалось проверить обновления') : updateStatus.state === 'dev-mode' ? 'Обновление доступно в установленной версии' : 'Нажмите «Проверить», чтобы найти и скачать релиз'}</span></div><button className="update-button" disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'available'} onClick={() => updateStatus.state === 'downloaded' ? window.islandBridge?.installUpdate() : void checkForUpdates()}>{updateStatus.state === 'downloaded' ? 'Перезапустить' : updateStatus.state === 'downloading' ? `${updateStatus.percent || 0}%` : updateStatus.state === 'available' ? 'Подготовка…' : updateStatus.state === 'checking' ? 'Проверяем…' : 'Проверить'}</button></div>
+                  <div className="settings-foot">Настройки и обновления хранятся на этом устройстве</div>
+                </>}
+              </div>
             </div>
           ) : (
             <>
@@ -271,7 +289,7 @@ function App() {
               </div>}
               {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span><button className="game-hud-enable" onClick={() => update('gameHudEnabled', true)}>В угол <ArrowUpRight size={13} /></button></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
               {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">Фокус-сессия</span><h2>{timerOn ? 'Хороший темп.' : 'Время для фокуса.'}</h2><p>Запустите таймер — обратный отсчёт появится в компактной капсуле.</p></div><div className="timer-face"><div className="timer-face-inner"><span>{fmt(seconds || 300)}</span><small>Минуты · секунды</small></div></div><div className="timer-actions"><button className="timer-adjust" onClick={() => setSeconds(s => Math.max(60, (s || 300) - 60))}><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" onClick={() => setSeconds(s => (s || 300) + 60)}><Plus size={15} /> 1 мин</button></div></div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.3</span></footer>
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.4</span></footer>
             </>
           )}
         </div>
@@ -280,13 +298,28 @@ function App() {
   );
 }
 
-function GameHud({ corner, display, time, date, metrics }: { corner: IslandSettings['gameHudCorner']; display: IslandSettings['gameHudDisplay']; time: string; date: string; metrics: SystemMetrics }) {
+function GameHud({ corner, display, time, date, metrics, onReturn }: { corner: IslandSettings['gameHudCorner']; display: IslandSettings['gameHudDisplay']; time: string; date: string; metrics: SystemMetrics; onReturn: () => void }) {
+  const returnButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const button = returnButton.current;
+    const bridge = window.islandBridge;
+    if (!button || !bridge) return;
+    const reportBounds = () => {
+      const rect = button.getBoundingClientRect();
+      bridge.setGameHudControlBounds({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+    };
+    reportBounds();
+    const observer = new ResizeObserver(reportBounds);
+    observer.observe(button);
+    window.addEventListener('resize', reportBounds);
+    return () => { observer.disconnect(); window.removeEventListener('resize', reportBounds); };
+  }, []);
   const fps = metrics.fpsAvailable && metrics.fps != null ? String(metrics.fps) : '—';
   const cpu = metrics.cpu == null ? '—' : String(Math.round(metrics.cpu));
   const gpu = metrics.gpu == null ? '—' : String(Math.round(metrics.gpu));
   return (
     <section className={`game-hud corner-${corner}`} aria-label="Игровой мини-HUD">
-      <header><span className="game-hud-brand" title="Откройте настройки из системного трея"><i /> Dynamic Island · GAME</span><span className="game-hud-hint">настройки · в трее</span></header>
+      <header><span className="game-hud-brand"><i /> DYNAMIC ISLAND</span><button ref={returnButton} className="game-hud-return" onClick={onReturn} title="Вернуть обычный остров" aria-label="Вернуть обычный остров"><X size={12} /></button></header>
       {display === 'clock' ? <div className="game-hud-clock"><strong>{time}</strong><span>{date}</span></div> : <div className="game-hud-metrics"><div><span>FPS</span><strong>{fps}</strong></div><div><span>CPU</span><strong>{cpu}<small>%</small></strong></div><div><span>GPU</span><strong>{gpu}<small>%</small></strong></div></div>}
     </section>
   );
