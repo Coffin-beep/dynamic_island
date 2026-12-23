@@ -9,6 +9,7 @@ let island: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let expanded = false;
 let pointerTimer: NodeJS.Timeout | null = null;
+let alwaysOnTopTimer: NodeJS.Timeout | null = null;
 let shrinkWindowTimer: NodeJS.Timeout | null = null;
 let mediaProvider: ChildProcessWithoutNullStreams | null = null;
 let presentMon: ChildProcessWithoutNullStreams | null = null;
@@ -169,6 +170,12 @@ function sendToRenderer(channel: string, payload?: unknown) {
   if (island && !island.isDestroyed()) island.webContents.send(channel, payload);
 }
 
+function enforceIslandOnTop() {
+  if (!island || island.isDestroyed()) return;
+  island.setAlwaysOnTop(true, 'screen-saver');
+  island.moveTop();
+}
+
 function createIsland() {
   const savedHud = readSavedGameHud();
   gameHudEnabled = savedHud.enabled;
@@ -190,6 +197,7 @@ function createIsland() {
   });
   island.setAlwaysOnTop(true, 'screen-saver');
   island.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  alwaysOnTopTimer = setInterval(enforceIslandOnTop, 1000);
   if (gameHudEnabled) island.setIgnoreMouseEvents(true, { forward: true });
   pointerTimer = setInterval(() => {
     if (!island || island.isDestroyed()) return;
@@ -215,7 +223,10 @@ function createIsland() {
   });
   if (app.isPackaged) island.loadFile(path.join(__dirname, '../dist/index.html'));
   else island.loadURL(devUrl);
-  island.once('ready-to-show', () => island?.showInactive());
+  island.once('ready-to-show', () => {
+    island?.showInactive();
+    enforceIslandOnTop();
+  });
   island.on('closed', () => { island = null; });
 }
 
@@ -597,6 +608,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (pointerTimer) clearInterval(pointerTimer);
+  if (alwaysOnTopTimer) clearInterval(alwaysOnTopTimer);
   if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
   if (updateWatchdog) clearTimeout(updateWatchdog);
   for (const timer of reminderTimers.values()) clearTimeout(timer);
@@ -605,4 +617,7 @@ app.on('will-quit', () => {
   mediaProvider?.kill();
 });
 app.on('window-all-closed', () => { /* Keep the tray app alive on Windows. */ });
-app.on('activate', () => island?.showInactive());
+app.on('activate', () => {
+  island?.showInactive();
+  enforceIslandOnTop();
+});
