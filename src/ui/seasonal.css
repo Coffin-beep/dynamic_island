@@ -1,0 +1,27 @@
+.capsule-clock-only { width: auto; min-width: 0; padding: 0 14px; gap: 0; }
+.overview-quote { display: flex; align-items: center; gap: 11px; margin: 12px 2px 0; padding: 10px 12px; border: 1px solid rgba(255,255,255,.075); border-radius: 12px; background: linear-gradient(110deg, rgba(255,255,255,.045), rgba(255,255,255,.018)); color: #a8afa8; }
+.overview-quote>svg { flex: none; color: var(--accent); opacity: .8; }
+.overview-quote div { min-width: 0; }
+.overview-quote span { display: block; color: #777f78; font: 700 7px "Cascadia Mono", monospace; letter-spacing: .13em; }
+.overview-quote p { margin: 3px 0 0; color: #d5dad3; font-size: 9px; line-height: 1.4; }
+.desktop-stage.seasonal::before { content: ""; position: absolute; z-index: 0; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 8% 0%, rgba(105,166,145,.11), transparent 32%), radial-gradient(ellipse at 92% 2%, rgba(222,190,126,.09), transparent 28%); }
+.seasonal .capsule { background: linear-gradient(145deg, #111a17, #090d0c); border-color: rgba(191,216,178,.2); box-shadow: 0 7px 27px rgba(0,0,0,.4), 0 0 22px rgba(115,164,139,.08), inset 0 1px rgba(255,255,255,.07); }
+.seasonal .expanded-panel { background: radial-gradient(ellipse at 8% 0%, rgba(91,141,116,.12), transparent 34%), linear-gradient(145deg, rgba(23,31,28,.985), rgba(13,18,17,.99)); border-color: rgba(195,216,187,.16); }
+.seasonal .panel-topline, .seasonal .tabs, .seasonal .panel-footer { border-color: rgba(198,215,190,.1); }
+.seasonal .brand-glyph { border-color: #b7d1a6; box-shadow: 0 0 14px rgba(151,194,139,.12); }
+.seasonal .brand-glyph span { background: #b7d1a6; }
+.seasonal .seasonal-lights { top: 2px; width: min(390px, 78%); height: 27px; opacity: .9; }
+.seasonal .seasonal-lights::before { content: ""; position: absolute; left: 3%; top: 4px; width: 94%; height: 13px; border-top: 1px solid rgba(224,197,139,.28); border-radius: 50%; }
+.seasonal .seasonal-lights i { position: relative; z-index: 1; width: 5px; height: 5px; background: #e4c77f; box-shadow: 0 0 8px rgba(228,199,127,.58); animation: seasonal-glow 3.2s ease-in-out infinite alternate; }
+.seasonal .seasonal-lights i:nth-child(2n) { background: #a9c98f; box-shadow: 0 0 8px rgba(169,201,143,.48); animation-delay: .8s; }
+.seasonal .seasonal-lights i:nth-child(3n) { background: #d88978; box-shadow: 0 0 8px rgba(216,137,120,.45); animation-delay: 1.5s; }
+.seasonal .snow-layer>i { opacity: .55; box-shadow: 0 0 6px rgba(210,231,231,.38); }
+.seasonal .overview-quote { border-color: rgba(174,202,160,.15); background: linear-gradient(110deg, rgba(82,120,91,.12), rgba(199,166,100,.045)); }
+.seasonal .overview-quote>svg { color: #c5d7a5; }
+.seasonal .overview-quote p { color: #dce4d7; }
+.theme-light.seasonal .expanded-panel { background: radial-gradient(ellipse at 8% 0%, rgba(93,146,111,.12), transparent 36%), linear-gradient(145deg, rgba(249,250,245,.98), rgba(236,241,233,.98)); }
+.theme-light.seasonal .overview-quote { background: linear-gradient(110deg, rgba(75,125,82,.07), rgba(191,153,78,.05)); border-color: rgba(70,103,74,.15); }
+.theme-light.seasonal .overview-quote p { color: #39473a; }
+.theme-light.seasonal .overview-quote span { color: #68776a; }
+@keyframes seasonal-glow { from { opacity: .52; filter: brightness(.85); } to { opacity: 1; filter: brightness(1.1); } }
+@media (prefers-reduced-motion: reduce) { .seasonal .seasonal-lights i, .seasonal .snow-layer>i { animation: none !important; } }
