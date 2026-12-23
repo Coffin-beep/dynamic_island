@@ -22,6 +22,7 @@ let gameHudControlBounds = { left: 1, top: 1, right: 0, bottom: 0 };
 let browserSafeMode = true;
 let browserForeground = false;
 let islandOffsetY = 0;
+let islandMoveTimer: NodeJS.Timeout | null = null;
 let presentMonPid = 0;
 let presentMonHeader: string[] | null = null;
 let fpsSamples: number[] = [];
@@ -70,9 +71,35 @@ function standardIslandBounds(display = screen.getPrimaryDisplay(), height = 64)
   };
 }
 
+function animateIslandBounds(target: Electron.Rectangle, duration = 260) {
+  if (!island || island.isDestroyed()) return;
+  if (islandMoveTimer) clearInterval(islandMoveTimer);
+  const start = island.getBounds();
+  const startedAt = Date.now();
+  islandMoveTimer = setInterval(() => {
+    if (!island || island.isDestroyed()) {
+      if (islandMoveTimer) clearInterval(islandMoveTimer);
+      islandMoveTimer = null;
+      return;
+    }
+    const progress = Math.min(1, (Date.now() - startedAt) / duration);
+    const eased = progress * progress * (3 - 2 * progress);
+    island.setBounds({
+      x: Math.round(start.x + (target.x - start.x) * eased),
+      y: Math.round(start.y + (target.y - start.y) * eased),
+      width: Math.round(start.width + (target.width - start.width) * eased),
+      height: Math.round(start.height + (target.height - start.height) * eased),
+    });
+    if (progress >= 1) {
+      if (islandMoveTimer) clearInterval(islandMoveTimer);
+      islandMoveTimer = null;
+    }
+  }, 16);
+}
+
 function repositionStandardIsland() {
   if (!island || island.isDestroyed() || gameHudEnabled) return;
-  island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
+  animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
 }
 
 function gameHudBounds(corner = gameHudCorner, display = screen.getPrimaryDisplay()) {
@@ -549,7 +576,7 @@ app.whenReady().then(() => {
   ipcMain.on('island:offset-y', (_event, value: number) => {
     islandOffsetY = clampOffset(value);
     if (gameHudEnabled) return;
-    if (island && !island.isDestroyed()) island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), island.getBounds().height));
+    if (island && !island.isDestroyed()) animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), island.getBounds().height));
   });
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
   ipcMain.on('island:set-volume', (_event, rawValue: unknown) => {
