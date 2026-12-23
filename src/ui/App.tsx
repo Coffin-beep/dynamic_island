@@ -229,19 +229,22 @@ function App() {
 
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''} ${settings.gameHudEnabled ? 'is-game-hud' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
-      {settings.snow && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${7 + (i % 5)}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}<span className="seasonal-lights"><i /><i /><i /><i /><i /><i /></span></div>}
+      {settings.snow && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${7 + (i % 5)}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}</div>}
       {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
-        <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
-          {capsuleHasStatus && <span className="capsule-led"><span className="live-dot" /></span>}
-          <span className="capsule-time">{time}</span>
-          {capsuleHasStatus && <>
-            <span className="capsule-separator" />
-            <span className="capsule-status">{timerVisible ? <><Timer size={14} /> <span>{fmt(seconds)}</span></> : <>{media.artwork && <img className="capsule-art" src={media.artwork} alt="" />}<Music2 size={13} /><span>{shownTrack}</span></>}</span>
-            <span className="capsule-spacer" />
-            {media.available && <span className={`capsule-equalizer ${activePlaying ? '' : 'idle'}`}><i /><i /><i /><i /></span>}
-            <ChevronDown className={`capsule-chevron ${expanded ? 'turned' : ''}`} size={14} />
-          </>}
-        </button>
+        <div className="capsule-wrap">
+          {settings.snow && <span className="seasonal-lights" aria-hidden="true"><i /><i /><i /><i /><i /><i /></span>}
+          <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
+            {capsuleHasStatus && <span className="capsule-led"><span className="live-dot" /></span>}
+            <span className="capsule-time">{time}</span>
+            {capsuleHasStatus && <>
+              <span className="capsule-separator" />
+              <span className="capsule-status">{timerVisible ? <><Timer size={14} /> <span>{fmt(seconds)}</span></> : <>{media.artwork && <img className="capsule-art" src={media.artwork} alt="" />}<Music2 size={13} /><span>{shownTrack}</span></>}</span>
+              <span className="capsule-spacer" />
+              {media.available && <span className={`capsule-equalizer ${activePlaying ? '' : 'idle'}`}><i /><i /><i /><i /></span>}
+              <ChevronDown className={`capsule-chevron ${expanded ? 'turned' : ''}`} size={14} />
+            </>}
+          </button>
+        </div>
 
         <div className="expanded-panel">
           <header className="panel-topline">
