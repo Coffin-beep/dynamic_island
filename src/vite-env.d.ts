@@ -55,6 +55,7 @@ interface IslandSettings {
   gameHudEnabled: boolean;
   gameHudCorner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
   gameHudDisplay: 'metrics' | 'clock';
+  browserSafeMode: boolean;
 }
 interface Window {
   islandBridge?: {
@@ -75,6 +76,7 @@ interface Window {
     setOffsetY: (offset: number) => void;
     setGameMode: (enabled: boolean) => void;
     setGameHud: (settings: Pick<IslandSettings, 'gameHudEnabled' | 'gameHudCorner' | 'gameHudDisplay'>) => void;
+    setBrowserSafeMode: (enabled: boolean) => void;
     mediaCommand: (action: 'playPause' | 'next' | 'previous') => void;
     setVolume: (value: number) => void;
     onTranslateHotkey: (callback: (payload: { text?: string; error?: string }) => void) => () => void;

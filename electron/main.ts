@@ -18,6 +18,9 @@ type GameHudDisplay = 'metrics' | 'clock';
 let gameHudEnabled = false;
 let gameHudCorner: GameHudCorner = 'top-right';
 let gameHudDisplay: GameHudDisplay = 'metrics';
+let browserSafeMode = true;
+let browserForeground = false;
+let islandOffsetY = 0;
 let presentMonPid = 0;
 let presentMonHeader: string[] | null = null;
 let fpsSamples: number[] = [];
@@ -50,18 +53,25 @@ function readSavedGameHud() {
       enabled: saved.gameHudEnabled === true,
       corner: corners.includes(saved.gameHudCorner) ? saved.gameHudCorner as GameHudCorner : 'top-right',
       display: saved.gameHudDisplay === 'clock' ? 'clock' as GameHudDisplay : 'metrics' as GameHudDisplay,
+      browserSafeMode: saved.browserSafeMode !== false,
     };
-  } catch { return { enabled: false, corner: 'top-right' as GameHudCorner, display: 'metrics' as GameHudDisplay }; }
+  } catch { return { enabled: false, corner: 'top-right' as GameHudCorner, display: 'metrics' as GameHudDisplay, browserSafeMode: true }; }
 }
 
 function standardIslandBounds(display = screen.getPrimaryDisplay(), height = 64) {
   const width = 560;
+  const browserOffset = browserSafeMode && browserForeground ? 112 : 16;
   return {
     x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
-    y: display.workArea.y + 16 + readSavedOffsetY(),
+    y: display.workArea.y + browserOffset + islandOffsetY,
     width,
     height,
   };
+}
+
+function repositionStandardIsland() {
+  if (!island || island.isDestroyed() || gameHudEnabled) return;
+  island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
 }
 
 function gameHudBounds(corner = gameHudCorner, display = screen.getPrimaryDisplay()) {
@@ -136,6 +146,8 @@ function createIsland() {
   gameHudEnabled = savedHud.enabled;
   gameHudCorner = savedHud.corner;
   gameHudDisplay = savedHud.display;
+  browserSafeMode = savedHud.browserSafeMode;
+  islandOffsetY = readSavedOffsetY();
   const display = screen.getPrimaryDisplay();
   const bounds = gameHudEnabled ? gameHudBounds() : standardIslandBounds(display);
   island = new BrowserWindow({
@@ -213,7 +225,15 @@ function startWindowsProvider() {
     for (const line of lines) {
       try {
         const data = JSON.parse(line) as Record<string, unknown>;
-        if (data.type === 'metrics') {
+        if (data.type === 'foreground-app') {
+          const processName = String(data.name || '').toLowerCase();
+          const browserProcesses = new Set(['arc', 'brave', 'browser', 'chrome', 'chromium', 'firefox', 'librewolf', 'msedge', 'opera', 'opera_gx', 'vivaldi', 'waterfox']);
+          const nextBrowserForeground = browserProcesses.has(processName);
+          if (nextBrowserForeground !== browserForeground) {
+            browserForeground = nextBrowserForeground;
+            repositionStandardIsland();
+          }
+        } else if (data.type === 'metrics') {
           lastMetrics = data;
           const merged = { ...data, fps: fpsValue, fpsAvailable: fpsValue !== null };
           sendToRenderer('island:metrics', merged);
@@ -469,6 +489,10 @@ app.whenReady().then(() => {
     if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
   });
   ipcMain.on('island:click-through', (_event, enabled: boolean) => island?.setIgnoreMouseEvents(enabled, { forward: true }));
+  ipcMain.on('island:browser-safe-mode', (_event, enabled: boolean) => {
+    browserSafeMode = enabled === true;
+    repositionStandardIsland();
+  });
   ipcMain.on('island:game-hud', (_event, rawSettings: unknown) => {
     if (typeof rawSettings !== 'object' || rawSettings === null) return;
     const settings = rawSettings as Record<string, unknown>;
@@ -508,10 +532,9 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.on('island:offset-y', (_event, value: number) => {
+    islandOffsetY = clampOffset(value);
     if (gameHudEnabled) return;
-    const display = screen.getPrimaryDisplay();
-    const offset = clampOffset(value);
-    if (island && !island.isDestroyed()) island.setPosition(island.getBounds().x, display.workArea.y + 16 + offset);
+    if (island && !island.isDestroyed()) island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), island.getBounds().height));
   });
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
   ipcMain.on('island:set-volume', (_event, rawValue: unknown) => {
