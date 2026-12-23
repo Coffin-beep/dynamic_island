@@ -5,5 +5,6 @@ import './ui/styles.css';
 import './ui/compact.css';
 import './ui/polish.css';
 import './ui/game-hud.css';
+import './ui/settings.css';
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

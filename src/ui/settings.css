@@ -1,0 +1,38 @@
+.settings-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 390px;
+  padding: 13px 18px 12px;
+}
+.settings-heading { display: flex; align-items: center; justify-content: space-between; min-height: 37px; }
+.settings-heading h2 { margin: 3px 0 0; font-size: 17px; line-height: 1.1; letter-spacing: -.04em; }
+.settings-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border: 1px solid rgba(255,255,255,.07); border-radius: 11px; background: rgba(255,255,255,.025); }
+.settings-tabs button { height: 29px; border-radius: 8px; color: #878e87; font-size: 9px; font-weight: 650; transition: background .16s ease, color .16s ease; }
+.settings-tabs button:hover { color: #e4e8e2; background: rgba(255,255,255,.04); }
+.settings-tabs button.active { color: #edf0eb; background: rgba(255,255,255,.095); box-shadow: 0 1px 4px #0003; }
+.settings-content { flex: 1; min-height: 0; max-height: 430px; overflow-y: auto; padding: 0 5px 4px 1px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent; }
+.settings-content::-webkit-scrollbar { width: 5px; }
+.settings-content::-webkit-scrollbar-thumb { border-radius: 5px; background: rgba(255,255,255,.15); }
+.settings-content .setting-block { margin-top: 2px; }
+.settings-content .setting-label { font-size: 9px; }
+.settings-content .setting-label span { font-size: 8px; }
+.settings-content .settings-row { min-height: 46px; height: auto; gap: 10px; padding: 7px 2px; }
+.settings-content .settings-row .setting-label { min-width: 0; }
+.settings-content .settings-group-label { padding: 9px 2px 4px; color: #8e958e; font: 700 8px "Cascadia Mono", monospace; letter-spacing: .1em; text-transform: uppercase; }
+.settings-content .settings-group-spaced { margin-top: 9px; border-top: 1px solid rgba(255,255,255,.06); padding-top: 13px; }
+.settings-content .settings-toggles { margin: 10px 2px 4px; }
+.settings-description { margin: 4px 2px 14px; color: #818881; font-size: 9px; line-height: 1.5; }
+.settings-content .update-card { margin-top: 4px; padding: 12px; }
+.settings-content .settings-foot { text-align: left; margin: 12px 2px 2px; }
+.theme-light .settings-tabs { background: #00000004; border-color: #00000010; }
+.theme-light .settings-tabs button { color: #707770; }
+.theme-light .settings-tabs button.active { color: #202521; background: #0000000c; }
+.theme-light .settings-content .settings-group-label { color: #737b73; }
+.theme-light .settings-content .settings-group-spaced { border-color: #00000010; }
+@media (prefers-reduced-motion: reduce) { .settings-tabs button { transition: none; } }
+@media (max-width: 560px) {
+  .settings-view { padding: 12px 13px 10px; gap: 8px; }
+  .settings-tabs button { font-size: 8px; }
+  .settings-content .settings-row { min-height: 43px; }
+}

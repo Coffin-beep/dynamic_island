@@ -18,6 +18,7 @@ type GameHudDisplay = 'metrics' | 'clock';
 let gameHudEnabled = false;
 let gameHudCorner: GameHudCorner = 'top-right';
 let gameHudDisplay: GameHudDisplay = 'metrics';
+let gameHudControlBounds = { left: 1, top: 1, right: 0, bottom: 0 };
 let browserSafeMode = true;
 let browserForeground = false;
 let islandOffsetY = 0;
@@ -60,7 +61,7 @@ function readSavedGameHud() {
 
 function standardIslandBounds(display = screen.getPrimaryDisplay(), height = 64) {
   const width = 560;
-  const browserOffset = browserSafeMode && browserForeground ? 112 : 16;
+  const browserOffset = browserSafeMode && browserForeground ? 64 : 16;
   return {
     x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
     y: display.workArea.y + browserOffset + islandOffsetY,
@@ -75,8 +76,8 @@ function repositionStandardIsland() {
 }
 
 function gameHudBounds(corner = gameHudCorner, display = screen.getPrimaryDisplay()) {
-  const width = 340;
-  const height = 88;
+  const width = 260;
+  const height = 66;
   const padding = 18;
   const left = corner.endsWith('left');
   const top = corner.startsWith('top');
@@ -164,9 +165,16 @@ function createIsland() {
   island.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   if (gameHudEnabled) island.setIgnoreMouseEvents(true, { forward: true });
   pointerTimer = setInterval(() => {
-    if (!island || island.isDestroyed() || gameHudEnabled) return;
+    if (!island || island.isDestroyed()) return;
     const bounds = island.getBounds();
     const point = screen.getCursorScreenPoint();
+    if (gameHudEnabled) {
+      const x = point.x - bounds.x;
+      const y = point.y - bounds.y;
+      const inReturnButton = x >= gameHudControlBounds.left && x <= gameHudControlBounds.right && y >= gameHudControlBounds.top && y <= gameHudControlBounds.bottom;
+      island.setIgnoreMouseEvents(!inReturnButton, { forward: true });
+      return;
+    }
     const inCollapsedPill = point.x >= bounds.x + capsuleBounds.left && point.x <= bounds.x + capsuleBounds.right && point.y >= bounds.y + capsuleBounds.top && point.y <= bounds.y + capsuleBounds.bottom;
     if (!expanded) island.setIgnoreMouseEvents(!inCollapsedPill, { forward: true });
   }, 100);
@@ -489,6 +497,12 @@ app.whenReady().then(() => {
     if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
   });
   ipcMain.on('island:click-through', (_event, enabled: boolean) => island?.setIgnoreMouseEvents(enabled, { forward: true }));
+  ipcMain.on('island:game-hud-control-bounds', (_event, rawBounds: unknown) => {
+    if (typeof rawBounds !== 'object' || rawBounds === null) return;
+    const bounds = rawBounds as Record<string, unknown>;
+    const values = ['left', 'top', 'right', 'bottom'].map(key => Number(bounds[key]));
+    if (values.every(Number.isFinite)) gameHudControlBounds = { left: values[0], top: values[1], right: values[2], bottom: values[3] };
+  });
   ipcMain.on('island:browser-safe-mode', (_event, enabled: boolean) => {
     browserSafeMode = enabled === true;
     repositionStandardIsland();
@@ -500,6 +514,7 @@ app.whenReady().then(() => {
     gameHudEnabled = settings.gameHudEnabled === true;
     gameHudCorner = corners.includes(settings.gameHudCorner as GameHudCorner) ? settings.gameHudCorner as GameHudCorner : 'top-right';
     gameHudDisplay = settings.gameHudDisplay === 'clock' ? 'clock' : 'metrics';
+    if (gameHudEnabled) gameHudControlBounds = { left: 1, top: 1, right: 0, bottom: 0 };
     if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
     if (!island || island.isDestroyed()) return;
     if (gameHudEnabled) {

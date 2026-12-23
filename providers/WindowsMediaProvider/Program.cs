@@ -14,6 +14,7 @@ internal static class Program
     private static readonly SemaphoreSlim MediaUpdateLock = new(1, 1);
     private static readonly SemaphoreSlim VolumeLock = new(1, 1);
     private static readonly SemaphoreSlim OutputLock = new(1, 1);
+    private static readonly string[] BrowserMediaTokens = { "arc", "brave", "browser", "chrome", "chromium", "firefox", "librewolf", "msedge", "microsoftedge", "opera", "vivaldi", "waterfox", "yandex" };
     private static ulong _lastIdle, _lastKernel, _lastUser;
     private static double? _cpu;
     private static double? _gpu;
@@ -112,7 +113,7 @@ internal static class Program
                 finally { VolumeLock.Release(); }
                 return;
             }
-            var session = manager?.GetCurrentSession();
+            var session = GetPreferredMediaSession(manager);
             if (session is null) return;
             switch (action)
             {
@@ -134,7 +135,7 @@ internal static class Program
 
     private static async Task UpdateMediaCore(GlobalSystemMediaTransportControlsSessionManager? manager)
     {
-        var session = manager?.GetCurrentSession();
+        var session = GetPreferredMediaSession(manager);
         if (session is null)
         {
             if (_hasMediaState) await Emit(new { type = "media", available = false });
@@ -198,6 +199,44 @@ internal static class Program
             _lastMediaKey = string.Empty;
             _lastArtwork = null;
         }
+    }
+
+    private static GlobalSystemMediaTransportControlsSession? GetPreferredMediaSession(GlobalSystemMediaTransportControlsSessionManager? manager)
+    {
+        if (manager is null) return null;
+        GlobalSystemMediaTransportControlsSession? current = null;
+        try { current = manager.GetCurrentSession(); } catch { /* Session manager can disappear during shutdown. */ }
+        if (current is not null && !IsBrowserMediaSource(current.SourceAppUserModelId))
+        {
+            try
+            {
+                if (current.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) return current;
+            }
+            catch { return current; }
+        }
+
+        GlobalSystemMediaTransportControlsSession? fallback = current is not null && !IsBrowserMediaSource(current.SourceAppUserModelId) ? current : null;
+        try
+        {
+            foreach (var session in manager.GetSessions())
+            {
+                if (IsBrowserMediaSource(session.SourceAppUserModelId)) continue;
+                if (fallback is null) fallback = session;
+                try
+                {
+                    if (session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) return session;
+                }
+                catch { /* Ignore a session that is closing. */ }
+            }
+        }
+        catch { /* Keep the non-browser current session, if one was available. */ }
+        return fallback;
+    }
+
+    private static bool IsBrowserMediaSource(string? sourceAppUserModelId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceAppUserModelId)) return false;
+        return BrowserMediaTokens.Any(token => sourceAppUserModelId.Contains(token, StringComparison.OrdinalIgnoreCase));
     }
 
     private static async Task<string?> ReadThumbnailAsync(IRandomAccessStreamReference? thumbnail)
