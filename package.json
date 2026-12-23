@@ -1,6 +1,6 @@
 {
   "name": "dynamic-island-desktop",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": true,
   "description": "A customizable Windows desktop overlay inspired by Dynamic Island",
   "main": "dist-electron/main.js",
