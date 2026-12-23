@@ -13,6 +13,11 @@ let shrinkWindowTimer: NodeJS.Timeout | null = null;
 let mediaProvider: ChildProcessWithoutNullStreams | null = null;
 let presentMon: ChildProcessWithoutNullStreams | null = null;
 let gameMode = false;
+type GameHudCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+type GameHudDisplay = 'metrics' | 'clock';
+let gameHudEnabled = false;
+let gameHudCorner: GameHudCorner = 'top-right';
+let gameHudDisplay: GameHudDisplay = 'metrics';
 let presentMonPid = 0;
 let presentMonHeader: string[] | null = null;
 let fpsSamples: number[] = [];
@@ -35,6 +40,42 @@ const clampOffset = (value: unknown) => Math.max(-12, Math.min(56, Number.isFini
 function readSavedOffsetY() {
   try { return clampOffset(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).offsetY); }
   catch { return 0; }
+}
+
+function readSavedGameHud() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    const corners: GameHudCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+    return {
+      enabled: saved.gameHudEnabled === true,
+      corner: corners.includes(saved.gameHudCorner) ? saved.gameHudCorner as GameHudCorner : 'top-right',
+      display: saved.gameHudDisplay === 'clock' ? 'clock' as GameHudDisplay : 'metrics' as GameHudDisplay,
+    };
+  } catch { return { enabled: false, corner: 'top-right' as GameHudCorner, display: 'metrics' as GameHudDisplay }; }
+}
+
+function standardIslandBounds(display = screen.getPrimaryDisplay(), height = 64) {
+  const width = 560;
+  return {
+    x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
+    y: display.workArea.y + 16 + readSavedOffsetY(),
+    width,
+    height,
+  };
+}
+
+function gameHudBounds(corner = gameHudCorner, display = screen.getPrimaryDisplay()) {
+  const width = 340;
+  const height = 88;
+  const padding = 18;
+  const left = corner.endsWith('left');
+  const top = corner.startsWith('top');
+  return {
+    x: left ? display.workArea.x + padding : display.workArea.x + display.workArea.width - width - padding,
+    y: top ? display.workArea.y + padding : display.workArea.y + display.workArea.height - height - padding,
+    width,
+    height,
+  };
 }
 
 function saveReminders() {
@@ -91,12 +132,14 @@ function sendToRenderer(channel: string, payload?: unknown) {
 }
 
 function createIsland() {
+  const savedHud = readSavedGameHud();
+  gameHudEnabled = savedHud.enabled;
+  gameHudCorner = savedHud.corner;
+  gameHudDisplay = savedHud.display;
   const display = screen.getPrimaryDisplay();
-  const width = 560;
+  const bounds = gameHudEnabled ? gameHudBounds() : standardIslandBounds(display);
   island = new BrowserWindow({
-    width, height: 64,
-    x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
-    y: display.workArea.y + 16 + readSavedOffsetY(),
+    ...bounds,
     frame: false, transparent: true, resizable: false, movable: false,
     alwaysOnTop: true, skipTaskbar: true, focusable: false,
     hasShadow: false, show: false,
@@ -107,8 +150,9 @@ function createIsland() {
   });
   island.setAlwaysOnTop(true, 'screen-saver');
   island.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (gameHudEnabled) island.setIgnoreMouseEvents(true, { forward: true });
   pointerTimer = setInterval(() => {
-    if (!island || island.isDestroyed()) return;
+    if (!island || island.isDestroyed() || gameHudEnabled) return;
     const bounds = island.getBounds();
     const point = screen.getCursorScreenPoint();
     const inCollapsedPill = point.x >= bounds.x + capsuleBounds.left && point.x <= bounds.x + capsuleBounds.right && point.y >= bounds.y + capsuleBounds.top && point.y <= bounds.y + capsuleBounds.bottom;
@@ -134,12 +178,12 @@ function createTray() {
   tray = new Tray(icon);
   tray.setToolTip('Dynamic Island');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Открыть остров', click: () => island?.showInactive() },
+    { label: 'Открыть остров', click: () => sendToRenderer('island:toggle-expanded') },
     { label: 'Настройки', click: () => sendToRenderer('island:open-settings') },
     { type: 'separator' },
     { label: 'Выход', click: () => app.quit() },
   ]));
-  tray.on('click', () => island?.showInactive());
+  tray.on('click', () => sendToRenderer('island:toggle-expanded'));
 }
 
 function providerPath(name: string) {
@@ -176,7 +220,7 @@ function startWindowsProvider() {
           const pid = Number(data.foregroundPid || 0);
           if (gameMode && pid && pid !== presentMonPid) startPresentMon(pid);
         } else if (data.type === 'media') { latestMediaState = data; sendToRenderer('island:media', data); }
-        else if (data.type === 'media-timeline') { latestMediaState = { ...latestMediaState, ...data }; sendToRenderer('island:media-timeline', data); }
+        else if (data.type === 'media-timeline') { latestMediaState = { ...latestMediaState, ...data }; if (expanded) sendToRenderer('island:media-timeline', data); }
         else if (data.type === 'volume') { latestVolumeState = data; sendToRenderer('island:volume', data); }
         else if (data.type === 'provider') { latestProviderStatus = data; sendToRenderer('island:provider-status', data); }
       } catch { /* ignore incomplete/non-JSON provider output */ }
@@ -425,21 +469,46 @@ app.whenReady().then(() => {
     if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
   });
   ipcMain.on('island:click-through', (_event, enabled: boolean) => island?.setIgnoreMouseEvents(enabled, { forward: true }));
+  ipcMain.on('island:game-hud', (_event, rawSettings: unknown) => {
+    if (typeof rawSettings !== 'object' || rawSettings === null) return;
+    const settings = rawSettings as Record<string, unknown>;
+    const corners: GameHudCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+    gameHudEnabled = settings.gameHudEnabled === true;
+    gameHudCorner = corners.includes(settings.gameHudCorner as GameHudCorner) ? settings.gameHudCorner as GameHudCorner : 'top-right';
+    gameHudDisplay = settings.gameHudDisplay === 'clock' ? 'clock' : 'metrics';
+    if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
+    if (!island || island.isDestroyed()) return;
+    if (gameHudEnabled) {
+      expanded = false;
+      island.setBounds(gameHudBounds());
+      island.setIgnoreMouseEvents(true, { forward: true });
+    } else {
+      island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
+      if (expanded) island.setIgnoreMouseEvents(false);
+    }
+  });
   ipcMain.on('island:expanded', (_event, value: boolean) => {
     expanded = value;
     if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
     if (!island || island.isDestroyed()) return;
+    if (gameHudEnabled) {
+      if (value) island.setIgnoreMouseEvents(false);
+      return;
+    }
     if (value) {
-      island.setSize(island.getBounds().width, 700);
+      island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), 700));
       island.setIgnoreMouseEvents(false);
+      sendToRenderer('island:media', latestMediaState);
+      sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
     } else {
       shrinkWindowTimer = setTimeout(() => {
-        if (!expanded && island && !island.isDestroyed()) island.setSize(island.getBounds().width, 64);
+        if (!expanded && island && !island.isDestroyed() && !gameHudEnabled) island.setBounds(standardIslandBounds());
         shrinkWindowTimer = null;
       }, 520);
     }
   });
   ipcMain.on('island:offset-y', (_event, value: number) => {
+    if (gameHudEnabled) return;
     const display = screen.getPrimaryDisplay();
     const offset = clampOffset(value);
     if (island && !island.isDestroyed()) island.setPosition(island.getBounds().x, display.workArea.y + 16 + offset);

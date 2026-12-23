@@ -52,6 +52,9 @@ interface IslandSettings {
   font: string;
   snow: boolean;
   autoExpand: boolean;
+  gameHudEnabled: boolean;
+  gameHudCorner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  gameHudDisplay: 'metrics' | 'clock';
 }
 interface Window {
   islandBridge?: {
@@ -71,6 +74,7 @@ interface Window {
     setExpanded: (expanded: boolean) => void;
     setOffsetY: (offset: number) => void;
     setGameMode: (enabled: boolean) => void;
+    setGameHud: (settings: Pick<IslandSettings, 'gameHudEnabled' | 'gameHudCorner' | 'gameHudDisplay'>) => void;
     mediaCommand: (action: 'playPause' | 'next' | 'previous') => void;
     setVolume: (value: number) => void;
     onTranslateHotkey: (callback: (payload: { text?: string; error?: string }) => void) => () => void;
