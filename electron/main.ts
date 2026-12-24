@@ -9,9 +9,13 @@ let island: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let expanded = false;
 let pointerTimer: NodeJS.Timeout | null = null;
-let alwaysOnTopTimer: NodeJS.Timeout | null = null;
+let mouseEventsIgnored: boolean | null = null;
 let shrinkWindowTimer: NodeJS.Timeout | null = null;
 let mediaProvider: ChildProcessWithoutNullStreams | null = null;
+let providerRestartTimer: NodeJS.Timeout | null = null;
+let providerRestartAttempts = 0;
+let providerStartedAt = 0;
+let shuttingDown = false;
 let presentMon: ChildProcessWithoutNullStreams | null = null;
 let gameMode = false;
 type GameHudCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -32,10 +36,15 @@ let lastMetrics: Record<string, unknown> = {};
 let latestUpdateStatus: Record<string, unknown> = { state: 'idle', version: app.getVersion() };
 let updateWatchdog: NodeJS.Timeout | null = null;
 let updateCheckInFlight = false;
+let settingsWriteTimer: NodeJS.Timeout | null = null;
+let pendingSettingsWrite: string | null = null;
 let latestMediaState: Record<string, unknown> = { available: false };
+let lastMediaIdentity = '';
+let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; sentAt: number } = { sentAt: 0 };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
 let latestVolumeState: Record<string, unknown> = { available: false };
 let capsuleBounds = { left: 150, right: 410, top: 0, bottom: 56 };
+let expandedPointerInside = false;
 type Reminder = { id: string; text: string; dueAt: number; state: 'scheduled' | 'due' };
 let reminders: Reminder[] = [];
 const reminderTimers = new Map<string, NodeJS.Timeout>();
@@ -117,6 +126,35 @@ function gameHudBounds(corner = gameHudCorner, display = screen.getPrimaryDispla
   };
 }
 
+function flushPendingSettings() {
+  if (pendingSettingsWrite === null) return;
+  const file = settingsPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.tmp`;
+  fs.writeFileSync(temporary, pendingSettingsWrite, 'utf8');
+  fs.renameSync(temporary, file);
+  pendingSettingsWrite = null;
+  if (settingsWriteTimer) clearTimeout(settingsWriteTimer);
+  settingsWriteTimer = null;
+}
+
+function queueSettingsWrite(settings: unknown) {
+  if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) throw new Error('Invalid settings payload');
+  const value = settings as Record<string, unknown>;
+  const types: Record<string, string> = { theme: 'string', accent: 'string', radius: 'number', offsetY: 'number', font: 'string', snow: 'boolean', autoExpand: 'boolean', gameHudEnabled: 'boolean', gameHudCorner: 'string', gameHudDisplay: 'string', browserSafeMode: 'boolean' };
+  if (Object.keys(value).some(key => !(key in types)) || Object.entries(types).some(([key, type]) => typeof value[key] !== type)) throw new Error('Invalid settings schema');
+  if (!['midnight', 'light', 'glass', 'neon', 'terminal'].includes(String(value.theme)) || !/^#[0-9a-f]{6}$/i.test(String(value.accent)) || !Number.isFinite(Number(value.radius)) || Number(value.radius) < 8 || Number(value.radius) > 22 || !Number.isFinite(Number(value.offsetY)) || Number(value.offsetY) < -12 || Number(value.offsetY) > 56 || String(value.font).length > 120 || !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(String(value.gameHudCorner)) || !['metrics', 'clock'].includes(String(value.gameHudDisplay))) throw new Error('Invalid settings value');
+  const serialized = JSON.stringify(settings);
+  if (serialized.length > 64 * 1024) throw new Error('Settings payload is too large');
+  pendingSettingsWrite = JSON.stringify(JSON.parse(serialized), null, 2);
+  if (settingsWriteTimer) clearTimeout(settingsWriteTimer);
+  settingsWriteTimer = setTimeout(() => {
+    try { flushPendingSettings(); }
+    catch (error) { console.error('Could not save settings:', error); }
+  }, 250);
+  settingsWriteTimer.unref();
+}
+
 function saveReminders() {
   const file = remindersPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -176,6 +214,17 @@ function enforceIslandOnTop() {
   island.moveTop();
 }
 
+function setIslandIgnoreMouseEvents(ignore: boolean) {
+  if (!island || island.isDestroyed() || mouseEventsIgnored === ignore) return;
+  island.setIgnoreMouseEvents(ignore, { forward: true });
+  mouseEventsIgnored = ignore;
+}
+
+function setExpandedMouseInteractive(interactive: boolean) {
+  expandedPointerInside = interactive;
+  if (expanded && !gameHudEnabled) setIslandIgnoreMouseEvents(!interactive);
+}
+
 function createIsland() {
   const savedHud = readSavedGameHud();
   gameHudEnabled = savedHud.enabled;
@@ -195,24 +244,31 @@ function createIsland() {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   });
+  island.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  island.webContents.on('will-navigate', (event, url) => {
+    let internal = false;
+    try { internal = !app.isPackaged && new URL(url).origin === new URL(devUrl).origin; }
+    catch { /* deny malformed navigation targets */ }
+    if (!internal) event.preventDefault();
+  });
+  mouseEventsIgnored = null;
   island.setAlwaysOnTop(true, 'screen-saver');
   island.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  alwaysOnTopTimer = setInterval(enforceIslandOnTop, 1000);
-  if (gameHudEnabled) island.setIgnoreMouseEvents(true, { forward: true });
+  if (gameHudEnabled) setIslandIgnoreMouseEvents(true);
   pointerTimer = setInterval(() => {
-    if (!island || island.isDestroyed()) return;
+    if (!island || island.isDestroyed() || (expanded && !gameHudEnabled)) return;
     const bounds = island.getBounds();
     const point = screen.getCursorScreenPoint();
     if (gameHudEnabled) {
       const x = point.x - bounds.x;
       const y = point.y - bounds.y;
       const inReturnButton = x >= gameHudControlBounds.left && x <= gameHudControlBounds.right && y >= gameHudControlBounds.top && y <= gameHudControlBounds.bottom;
-      island.setIgnoreMouseEvents(!inReturnButton, { forward: true });
+      setIslandIgnoreMouseEvents(!inReturnButton);
       return;
     }
     const inCollapsedPill = point.x >= bounds.x + capsuleBounds.left && point.x <= bounds.x + capsuleBounds.right && point.y >= bounds.y + capsuleBounds.top && point.y <= bounds.y + capsuleBounds.bottom;
-    if (!expanded) island.setIgnoreMouseEvents(!inCollapsedPill, { forward: true });
-  }, 100);
+    setIslandIgnoreMouseEvents(!inCollapsedPill);
+  }, 250);
   island.webContents.on('did-finish-load', () => {
     sendToRenderer('island:media', latestMediaState);
     sendToRenderer('island:provider-status', latestProviderStatus);
@@ -250,7 +306,21 @@ function providerPath(name: string) {
     : path.resolve('dist-native', name);
 }
 
+function scheduleProviderRestart(reason: string) {
+  if (shuttingDown || providerRestartTimer) return;
+  providerRestartAttempts += 1;
+  const delay = Math.min(30_000, 1_000 * 2 ** Math.min(providerRestartAttempts - 1, 5));
+  latestProviderStatus = { mediaAvailable: false, metricsAvailable: false, reason: `${reason}; restart in ${Math.ceil(delay / 1000)}s` };
+  sendToRenderer('island:provider-status', latestProviderStatus);
+  providerRestartTimer = setTimeout(() => {
+    providerRestartTimer = null;
+    startWindowsProvider();
+  }, delay);
+  providerRestartTimer.unref();
+}
+
 function startWindowsProvider() {
+  if (shuttingDown || mediaProvider) return;
   if (process.platform !== 'win32') {
     latestProviderStatus = { mediaAvailable: false, metricsAvailable: false, reason: 'Windows provider only' };
     sendToRenderer('island:provider-status', latestProviderStatus);
@@ -263,6 +333,7 @@ function startWindowsProvider() {
     return;
   }
   mediaProvider = spawn(exe, [], { windowsHide: true, stdio: 'pipe' });
+  providerStartedAt = Date.now();
   let buffer = '';
   mediaProvider.stdout.on('data', chunk => {
     buffer += chunk.toString();
@@ -284,18 +355,44 @@ function startWindowsProvider() {
           const merged = { ...data, fps: fpsValue, fpsAvailable: fpsValue !== null };
           sendToRenderer('island:metrics', merged);
           const pid = Number(data.foregroundPid || 0);
-          if (gameMode && pid && pid !== presentMonPid) startPresentMon(pid);
-        } else if (data.type === 'media') { latestMediaState = data; sendToRenderer('island:media', data); }
-        else if (data.type === 'media-timeline') { latestMediaState = { ...latestMediaState, ...data }; if (expanded) sendToRenderer('island:media-timeline', data); }
+          if (gameHudEnabled && gameHudDisplay === 'metrics' && pid && pid !== presentMonPid) startPresentMon(pid);
+          else if ((!gameHudEnabled || gameHudDisplay !== 'metrics') && presentMon) stopPresentMon();
+        } else if (data.type === 'media') {
+          const identity = [data.title, data.artist, data.album].map(value => String(value || '')).join('\u0000');
+          const artworkUnchanged = identity === lastMediaIdentity && Boolean(data.artwork) && data.artwork === latestMediaState.artwork;
+          latestMediaState = data;
+          lastMediaIdentity = identity;
+          if (artworkUnchanged) {
+            const withoutArtwork = { ...data };
+            delete withoutArtwork.artwork;
+            sendToRenderer('island:media', withoutArtwork);
+          } else sendToRenderer('island:media', data);
+        }
+        else if (data.type === 'media-timeline') {
+          latestMediaState = { ...latestMediaState, ...data };
+          const position = typeof data.position === 'number' ? data.position : undefined;
+          const duration = typeof data.duration === 'number' ? data.duration : undefined;
+          const isPlaying = typeof data.isPlaying === 'boolean' ? data.isPlaying : undefined;
+          const changed = position !== lastForwardedTimeline.position || duration !== lastForwardedTimeline.duration || isPlaying !== lastForwardedTimeline.isPlaying;
+          const now = Date.now();
+          if (expanded && changed && now - lastForwardedTimeline.sentAt >= 1000) {
+            sendToRenderer('island:media-timeline', data);
+            lastForwardedTimeline = { position, duration, isPlaying, sentAt: now };
+          }
+        }
         else if (data.type === 'volume') { latestVolumeState = data; sendToRenderer('island:volume', data); }
         else if (data.type === 'provider') { latestProviderStatus = data; sendToRenderer('island:provider-status', data); }
       } catch { /* ignore incomplete/non-JSON provider output */ }
     }
   });
-  mediaProvider.on('error', error => sendToRenderer('island:provider-status', { mediaAvailable: false, metricsAvailable: false, reason: error.message }));
-  mediaProvider.on('exit', () => {
+  mediaProvider.on('error', error => {
     mediaProvider = null;
-    sendToRenderer('island:provider-status', { mediaAvailable: false, metricsAvailable: false, reason: 'Provider stopped' });
+    scheduleProviderRestart(`Provider error: ${error.message}`);
+  });
+  mediaProvider.on('exit', (code, signal) => {
+    mediaProvider = null;
+    if (Date.now() - providerStartedAt >= 60_000) providerRestartAttempts = 0;
+    if (!shuttingDown) scheduleProviderRestart(`Provider stopped (${code ?? signal ?? 'unknown'})`);
   });
 }
 
@@ -476,7 +573,15 @@ function setupAutoUpdater() {
   });
 }
 
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) app.quit();
+else app.on('second-instance', () => {
+  island?.showInactive();
+  enforceIslandOnTop();
+});
+
 app.whenReady().then(() => {
+  if (!hasSingleInstanceLock) return;
   app.setAppUserModelId('com.dynamicisland.desktop');
   loadReminders();
   createIsland();
@@ -490,8 +595,7 @@ app.whenReady().then(() => {
     catch { return null; }
   });
   ipcMain.handle('settings:write', (_event, settings: unknown) => {
-    fs.mkdirSync(app.getPath('userData'), { recursive: true });
-    fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2), 'utf8');
+    queueSettingsWrite(settings);
     return true;
   });
   ipcMain.handle('updates:status', () => latestUpdateStatus);
@@ -534,7 +638,8 @@ app.whenReady().then(() => {
     const numbers = ['left', 'right', 'top', 'bottom'].map(key => Number(bounds[key]));
     if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
   });
-  ipcMain.on('island:click-through', (_event, enabled: boolean) => island?.setIgnoreMouseEvents(enabled, { forward: true }));
+  ipcMain.on('island:expanded-pointer', (_event, interactive: boolean) => setExpandedMouseInteractive(interactive === true));
+  ipcMain.on('island:click-through', (_event, enabled: boolean) => setIslandIgnoreMouseEvents(enabled));
   ipcMain.on('island:game-hud-control-bounds', (_event, rawBounds: unknown) => {
     if (typeof rawBounds !== 'object' || rawBounds === null) return;
     const bounds = rawBounds as Record<string, unknown>;
@@ -558,10 +663,13 @@ app.whenReady().then(() => {
     if (gameHudEnabled) {
       expanded = false;
       island.setBounds(gameHudBounds());
-      island.setIgnoreMouseEvents(true, { forward: true });
+      setIslandIgnoreMouseEvents(true);
+      const pid = gameHudDisplay === 'metrics' ? Number(lastMetrics.foregroundPid || 0) : 0;
+      if (pid) startPresentMon(pid); else stopPresentMon();
     } else {
+      stopPresentMon();
       island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
-      if (expanded) island.setIgnoreMouseEvents(false);
+      if (expanded) setIslandIgnoreMouseEvents(false);
     }
   });
   ipcMain.on('island:expanded', (_event, value: boolean) => {
@@ -569,12 +677,12 @@ app.whenReady().then(() => {
     if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
     if (!island || island.isDestroyed()) return;
     if (gameHudEnabled) {
-      if (value) island.setIgnoreMouseEvents(false);
+      if (value) setIslandIgnoreMouseEvents(false);
       return;
     }
     if (value) {
       island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), 700));
-      island.setIgnoreMouseEvents(false);
+      setIslandIgnoreMouseEvents(false);
       sendToRenderer('island:media', latestMediaState);
       sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
     } else {
@@ -599,16 +707,19 @@ app.whenReady().then(() => {
     gameMode = enabled;
     if (mediaProvider?.stdin.writable) mediaProvider.stdin.write(`${JSON.stringify({ action: 'setGameMode', enabled })}\n`);
     if (!enabled) stopPresentMon();
-    else if (Number(lastMetrics.foregroundPid)) startPresentMon(Number(lastMetrics.foregroundPid));
   });
   ipcMain.on('island:update-install', () => autoUpdater.quitAndInstall());
   ipcMain.on('island:toggle', () => sendToRenderer('island:toggle-expanded'));
 });
 
 app.on('will-quit', () => {
+  shuttingDown = true;
+  try { flushPendingSettings(); } catch (error) { console.error('Could not flush settings:', error); }
+  if (settingsWriteTimer) clearTimeout(settingsWriteTimer);
+  if (providerRestartTimer) clearTimeout(providerRestartTimer);
+  providerRestartTimer = null;
   globalShortcut.unregisterAll();
   if (pointerTimer) clearInterval(pointerTimer);
-  if (alwaysOnTopTimer) clearInterval(alwaysOnTopTimer);
   if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
   if (updateWatchdog) clearTimeout(updateWatchdog);
   for (const timer of reminderTimers.values()) clearTimeout(timer);

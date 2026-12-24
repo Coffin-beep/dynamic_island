@@ -72,6 +72,7 @@ interface Window {
     installUpdate: () => void;
     setClickThrough: (enabled: boolean) => void;
     setCapsuleBounds: (bounds: { left: number; right: number; top: number; bottom: number }) => void;
+    setExpandedMouseInteractive: (interactive: boolean) => void;
     setExpanded: (expanded: boolean) => void;
     setOffsetY: (offset: number) => void;
     setGameMode: (enabled: boolean) => void;
