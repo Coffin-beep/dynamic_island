@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('islandBridge', {
   installUpdate: () => ipcRenderer.send('island:update-install'),
   setClickThrough: (enabled: boolean) => ipcRenderer.send('island:click-through', enabled),
   setCapsuleBounds: (bounds: { left: number; right: number; top: number; bottom: number }) => ipcRenderer.send('island:capsule-bounds', bounds),
+  setExpandedMouseInteractive: (interactive: boolean) => ipcRenderer.send('island:expanded-pointer', interactive),
   setExpanded: (expanded: boolean) => ipcRenderer.send('island:expanded', expanded),
   setOffsetY: (offset: number) => ipcRenderer.send('island:offset-y', offset),
   setGameMode: (enabled: boolean) => ipcRenderer.send('island:game-mode', enabled),

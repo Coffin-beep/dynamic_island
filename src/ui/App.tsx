@@ -26,6 +26,8 @@ function App() {
   const [settingsLoaded, setSettingsLoaded] = useState(() => !window.islandBridge?.isDesktop);
   const settingsRef = useRef(settings);
   const [expanded, setExpanded] = useState(false);
+  const [panelHasBeenOpened, setPanelHasBeenOpened] = useState(false);
+  const panelContentMounted = expanded || panelHasBeenOpened;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'appearance' | 'behavior' | 'updates'>('appearance');
   const [playing, setPlaying] = useState(false);
@@ -69,7 +71,7 @@ function App() {
       clockId = window.setInterval(() => setClock(new Date()), 60_000);
     }, 60_000 - (Date.now() % 60_000));
     const unsubscribers = bridge ? [
-      bridge.onMedia(setMedia), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(setReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
+      bridge.onMedia(payload => setMedia(current => ({ ...payload, artwork: payload.artwork === undefined ? (payload.available ? current.artwork : undefined) : payload.artwork }))), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(current => metricsEqual(current, payload) ? current : payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(setReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
     ] : [];
     bridge?.getUpdateStatus().then(setUpdateStatus).catch(() => undefined);
     bridge?.listReminders().then(setReminders).catch(() => undefined);
@@ -91,6 +93,37 @@ function App() {
     return () => { observer.disconnect(); window.removeEventListener('resize', reportBounds); };
   }, []);
 
+  useEffect(() => {
+    const panel = document.querySelector<HTMLElement>('.expanded-panel');
+    const capsule = document.querySelector<HTMLElement>('.capsule');
+    const bridge = window.islandBridge;
+    if (!expanded || !panel || !capsule || !bridge) return;
+    let lastInteractive: boolean | undefined;
+    const reportPointer = (event: MouseEvent) => {
+      const point = { x: event.clientX, y: event.clientY };
+      const inside = [panel, capsule].some(element => {
+        const rect = element.getBoundingClientRect();
+        return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+      });
+      if (inside !== lastInteractive) {
+        lastInteractive = inside;
+        bridge.setExpandedMouseInteractive(inside);
+      }
+    };
+    const onLeave = () => {
+      if (lastInteractive !== false) {
+        lastInteractive = false;
+        bridge.setExpandedMouseInteractive(false);
+      }
+    };
+    window.addEventListener('mousemove', reportPointer);
+    document.documentElement.addEventListener('mouseleave', onLeave);
+    return () => {
+      window.removeEventListener('mousemove', reportPointer);
+      document.documentElement.removeEventListener('mouseleave', onLeave);
+    };
+  }, [expanded, settings.gameHudEnabled]);
+
   useEffect(() => () => { if (volumeCommandTimer.current !== undefined) window.clearTimeout(volumeCommandTimer.current); }, []);
 
   useEffect(() => {
@@ -103,6 +136,12 @@ function App() {
   }, [timerOn]);
 
   useEffect(() => { if (settingsLoaded) window.islandBridge?.setExpanded(expanded); }, [expanded, settingsLoaded]);
+  useEffect(() => {
+    if (expanded) { setPanelHasBeenOpened(true); return; }
+    if (!panelHasBeenOpened) return;
+    const timeout = window.setTimeout(() => setPanelHasBeenOpened(false), 520);
+    return () => window.clearTimeout(timeout);
+  }, [expanded, panelHasBeenOpened]);
   useEffect(() => { if (settingsLoaded) window.islandBridge?.setOffsetY(settings.offsetY); }, [settings.offsetY, settingsLoaded]);
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -132,7 +171,6 @@ function App() {
         if (payload.text) {
           setTranslationInput(payload.text);
           setTranslationError('');
-          void translateSelectedText(payload.text);
         } else setTranslationError(payload.error || 'Выделите текст для перевода.');
       }),
       bridge.onToggleExpanded(() => {
@@ -229,7 +267,7 @@ function App() {
 
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''} ${settings.gameHudEnabled ? 'is-game-hud' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
-      {settings.snow && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${7 + (i % 5)}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}</div>}
+      {settings.snow && expanded && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${14 + (i % 5) * 2}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}</div>}
       {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
         <div className="capsule-wrap">
           {settings.snow && <span className="seasonal-lights" aria-hidden="true"><i /><i /><i /><i /><i /><i /></span>}
@@ -247,6 +285,7 @@ function App() {
         </div>
 
         <div className="expanded-panel">
+          {panelContentMounted && <>
           <header className="panel-topline">
             <div className="brand-mark"><span className="brand-glyph"><span /></span><span className="brand-title">Dynamic Island</span></div>
             <div className="topline-right"><span className="date-label">{date}</span><button className="icon-button" title="Настройки" onClick={() => setSettingsOpen(v => !v)}><Settings2 size={16} /></button><button className="icon-button close-button" title="Свернуть" onClick={() => { setExpanded(false); setSettingsOpen(false); }}><X size={16} /></button></div>
@@ -293,7 +332,7 @@ function App() {
                   <div className="side-stack"><article className="quick-card timer-card" onClick={() => setActiveTab('timer')}><div className="quick-icon timer-icon"><Timer size={16} /></div><div className="quick-main"><span>Таймер</span><strong>{timerOn ? fmt(seconds) : seconds ? fmt(seconds) : '05:00'}</strong></div><button aria-label="Старт таймера" onClick={e => { e.stopPropagation(); startTimer(); }}>{timerOn ? <Pause size={14} /> : <Play size={14} />}</button></article><article className="quick-card volume-card"><div className="quick-icon"><Volume2 size={16} /></div><div className="quick-main"><span>{volumeAvailable || !window.islandBridge?.isDesktop ? 'Громкость' : 'Нет аудио'}</span><strong>{volume}<small>%</small></strong></div><input className="volume-slider" aria-label="Системная громкость Windows" type="range" min="0" max="100" value={volume} disabled={Boolean(window.islandBridge?.isDesktop && !volumeAvailable)} onChange={event => setSystemVolume(Number(event.target.value))} title={volumeError || 'Системная громкость Windows'} /></article><button className="translate-card" onClick={openTranslation}><div className="translate-icon"><Languages size={17} /></div><div><strong>Быстрый перевод</strong><span>{translateBusy ? 'Переводим…' : translationOutput || 'Вставить текст · Ctrl + Alt + T'}</span></div><ArrowUpRight size={15} className="translate-arrow" /></button></div>
                 </div>
                 <div className="overview-quote"><Quote size={15} aria-hidden="true" /><div><span>МЫСЛЬ МОМЕНТА</span><p>{quotes[quoteIndex]}</p></div></div>
-                {translationOpen && <section className="translation-box"><div className="utility-panel-heading"><div><strong>Перевод текста</strong><span>Автоопределение языка → русский</span></div><button className="icon-button" onClick={() => setTranslationOpen(false)} aria-label="Закрыть перевод"><X size={15} /></button></div><form onSubmit={event => { event.preventDefault(); void translateSelectedText(translationInput); }}><textarea value={translationInput} maxLength={5000} onChange={event => { setTranslationInput(event.target.value); setTranslationError(''); }} placeholder="Вставьте или введите текст…" /><div className="translation-actions"><small>Текст отправляется в Google Translate. До 5 000 символов.</small><button className="update-button" type="submit" disabled={translateBusy || !translationInput.trim()}>{translateBusy ? 'Переводим…' : 'Перевести'}</button></div></form>{translationError && <p className="utility-error">{translationError}</p>}{translationOutput && <div className="translation-result"><span>Перевод</span><p>{translationOutput}</p></div>}</section>}
+                {translationOpen && <section className="translation-box"><div className="utility-panel-heading"><div><strong>Перевод текста</strong><span>Автоопределение языка → русский</span></div><button className="icon-button" onClick={() => setTranslationOpen(false)} aria-label="Закрыть перевод"><X size={15} /></button></div><form onSubmit={event => { event.preventDefault(); void translateSelectedText(translationInput); }}><textarea value={translationInput} maxLength={5000} onChange={event => { setTranslationInput(event.target.value); setTranslationError(''); }} placeholder="Вставьте или введите текст…" /><div className="translation-actions"><small>Выделение отправится в Google Translate только после нажатия «Перевести». До 5 000 символов.</small><button className="update-button" type="submit" disabled={translateBusy || !translationInput.trim()}>{translateBusy ? 'Переводим…' : 'Перевести'}</button></div></form>{translationError && <p className="utility-error">{translationError}</p>}{translationOutput && <div className="translation-result"><span>Перевод</span><p>{translationOutput}</p></div>}</section>}
                 {reminderOpen && <section className="reminder-popover"><div className="utility-panel-heading"><div><strong>Напоминания</strong><span>Сработают, даже если остров свёрнут</span></div><button className="icon-button" onClick={() => setReminderOpen(false)} aria-label="Закрыть напоминания"><X size={15} /></button></div><form onSubmit={createReminder}><input aria-label="Текст напоминания" value={reminderText} maxLength={180} onChange={event => setReminderText(event.target.value)} placeholder="Например: размяться и выпить воды" /><div className="reminder-form-row"><label>Через <input type="number" min="1" max="10080" value={reminderMinutes} onChange={event => setReminderMinutes(Number(event.target.value))} /> мин</label><button className="update-button" type="submit" disabled={!reminderText.trim()}>Создать</button></div></form>{reminderError && <p className="utility-error">{reminderError}</p>}<div className="reminder-list">{reminders.length === 0 ? <p>Пока нет активных напоминаний.</p> : reminders.map(reminder => <div className="reminder-row" key={reminder.id}><div><strong>{reminder.text}</strong><span>{reminder.state === 'due' ? 'Пора сейчас' : `Запланировано на ${new Date(reminder.dueAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`}</span></div>{reminder.state === 'due' && <button onClick={() => void snoozeReminder(reminder.id)}>+5 мин</button>}<button aria-label="Удалить напоминание" onClick={() => void resolveReminder(reminder.id)}><X size={13} /></button></div>)}</div></section>}
                 {dueReminder && <div className="notification-toast"><div className="toast-icon"><Bell size={15} /></div><div><strong>Напоминание</strong><span>{dueReminder.text}</span></div><button onClick={() => void snoozeReminder(dueReminder.id)}>+5 мин</button><button className="toast-close" aria-label="Выполнено" onClick={() => void resolveReminder(dueReminder.id)}><Check size={14} /></button></div>}
                 {notice && <div className="notice-inline"><Check size={14} />{notice}<button onClick={() => setNotice('')}><X size={13} /></button></div>}
@@ -301,13 +340,18 @@ function App() {
               </div>}
               {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span><button className="game-hud-enable" onClick={() => update('gameHudEnabled', true)}>В угол <ArrowUpRight size={13} /></button></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
               {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">Фокус-сессия</span><h2>{timerOn ? 'Хороший темп.' : 'Время для фокуса.'}</h2><p>Запустите таймер — обратный отсчёт появится в компактной капсуле.</p></div><div className="timer-face"><div className="timer-face-inner"><span>{fmt(seconds || 300)}</span><small>Минуты · секунды</small></div></div><div className="timer-actions"><button className="timer-adjust" onClick={() => setSeconds(s => Math.max(60, (s || 300) - 60))}><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" onClick={() => setSeconds(s => (s || 300) + 60)}><Plus size={15} /> 1 мин</button></div></div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.10</span></footer>
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.11</span></footer>
             </>
           )}
+          </>}
         </div>
       </section>}
     </main>
   );
+}
+
+function metricsEqual(a: SystemMetrics, b: SystemMetrics) {
+  return a.cpu === b.cpu && a.gpu === b.gpu && a.ram === b.ram && a.ping === b.ping && a.fps === b.fps && a.fpsAvailable === b.fpsAvailable && a.foregroundPid === b.foregroundPid && a.fpsReason === b.fpsReason;
 }
 
 function GameHud({ corner, display, time, date, metrics, onReturn }: { corner: IslandSettings['gameHudCorner']; display: IslandSettings['gameHudDisplay']; time: string; date: string; metrics: SystemMetrics; onReturn: () => void }) {
