@@ -15,6 +15,8 @@ internal static class Program
     private static readonly SemaphoreSlim VolumeLock = new(1, 1);
     private static readonly SemaphoreSlim OutputLock = new(1, 1);
     private static readonly string[] BrowserMediaTokens = { "arc", "brave", "browser", "chrome", "chromium", "firefox", "librewolf", "msedge", "microsoftedge", "opera", "vivaldi", "waterfox", "yandex" };
+    private static readonly string[] VideoPlatformTokens = { "youtube", "youtu.be", "netflix", "disney+", "disneyplus", "prime video", "amazon video", "hulu", "hbo", "max.com", "paramount+", "peacock", "crunchyroll", "vimeo", "dailymotion", "tubi", "plex", "twitch", "apple tv", "ivi", "okko", "kinopoisk", "rutube", "wink", "vk video" };
+    private static readonly string[] VideoTitleTokens = { "official video", "music video", "video clip", "trailer", "full movie", "full film", "episode", "season ", "s01e", "s02e", "фильм", "трейлер", "эпизод", "серия", "сезон", "видеоклип", "смотреть онлайн", "полная версия" };
     private static ulong _lastIdle, _lastKernel, _lastUser;
     private static double? _cpu;
     private static double? _gpu;
@@ -113,7 +115,7 @@ internal static class Program
                 finally { VolumeLock.Release(); }
                 return;
             }
-            var session = GetPreferredMediaSession(manager);
+            var session = await GetPreferredMediaSessionAsync(manager);
             if (session is null) return;
             switch (action)
             {
@@ -135,7 +137,7 @@ internal static class Program
 
     private static async Task UpdateMediaCore(GlobalSystemMediaTransportControlsSessionManager? manager)
     {
-        var session = GetPreferredMediaSession(manager);
+        var session = await GetPreferredMediaSessionAsync(manager);
         if (session is null)
         {
             if (_hasMediaState) await Emit(new { type = "media", available = false });
@@ -201,36 +203,81 @@ internal static class Program
         }
     }
 
-    private static GlobalSystemMediaTransportControlsSession? GetPreferredMediaSession(GlobalSystemMediaTransportControlsSessionManager? manager)
+    private static async Task<GlobalSystemMediaTransportControlsSession?> GetPreferredMediaSessionAsync(GlobalSystemMediaTransportControlsSessionManager? manager)
     {
         if (manager is null) return null;
         GlobalSystemMediaTransportControlsSession? current = null;
-        try { current = manager.GetCurrentSession(); } catch { /* Session manager can disappear during shutdown. */ }
-        if (current is not null && !IsBrowserMediaSource(current.SourceAppUserModelId))
-        {
-            try
-            {
-                if (current.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) return current;
-            }
-            catch { return current; }
-        }
-
-        GlobalSystemMediaTransportControlsSession? fallback = current is not null && !IsBrowserMediaSource(current.SourceAppUserModelId) ? current : null;
+        List<GlobalSystemMediaTransportControlsSession> sessions = new();
         try
         {
-            foreach (var session in manager.GetSessions())
-            {
-                if (IsBrowserMediaSource(session.SourceAppUserModelId)) continue;
-                if (fallback is null) fallback = session;
-                try
-                {
-                    if (session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) return session;
-                }
-                catch { /* Ignore a session that is closing. */ }
-            }
+            current = manager.GetCurrentSession();
+            sessions = manager.GetSessions().ToList();
         }
-        catch { /* Keep the non-browser current session, if one was available. */ }
-        return fallback;
+        catch { /* Session manager can disappear during shutdown. */ }
+        if (current is not null && !sessions.Contains(current)) sessions.Insert(0, current);
+        if (current is not null) sessions = sessions.OrderByDescending(session => ReferenceEquals(session, current)).ToList();
+
+        foreach (var session in sessions)
+        {
+            if (IsBrowserMediaSource(session.SourceAppUserModelId) || !IsSessionPlaying(session)) continue;
+            if (!await IsVideoLikeSessionAsync(session)) return session;
+        }
+        foreach (var session in sessions)
+        {
+            if (!IsBrowserMediaSource(session.SourceAppUserModelId) || !IsSessionPlaying(session)) continue;
+            if (await IsBrowserMusicSessionAsync(session)) return session;
+        }
+        foreach (var session in sessions)
+        {
+            if (IsBrowserMediaSource(session.SourceAppUserModelId)) continue;
+            if (!await IsVideoLikeSessionAsync(session)) return session;
+        }
+        foreach (var session in sessions)
+        {
+            if (IsBrowserMediaSource(session.SourceAppUserModelId) && await IsBrowserMusicSessionAsync(session)) return session;
+        }
+        return null;
+    }
+
+    private static bool IsSessionPlaying(GlobalSystemMediaTransportControlsSession session)
+    {
+        try { return session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; }
+        catch { return false; }
+    }
+
+    private static async Task<bool> IsVideoLikeSessionAsync(GlobalSystemMediaTransportControlsSession session)
+    {
+        try
+        {
+            var properties = await session.TryGetMediaPropertiesAsync();
+            var duration = Math.Max(0, session.GetTimelineProperties().EndTime.TotalSeconds);
+            return IsVideoLikeMetadata(session.SourceAppUserModelId, properties.Title, properties.Artist, properties.AlbumTitle, duration);
+        }
+        catch { return false; }
+    }
+
+    private static async Task<bool> IsBrowserMusicSessionAsync(GlobalSystemMediaTransportControlsSession session)
+    {
+        try
+        {
+            var properties = await session.TryGetMediaPropertiesAsync();
+            var duration = Math.Max(0, session.GetTimelineProperties().EndTime.TotalSeconds);
+            if (IsVideoLikeMetadata(session.SourceAppUserModelId, properties.Title, properties.Artist, properties.AlbumTitle, duration)) return false;
+            return !string.IsNullOrWhiteSpace(properties.Title)
+                && !string.IsNullOrWhiteSpace(properties.Artist)
+                && !string.IsNullOrWhiteSpace(properties.AlbumTitle)
+                && duration >= 15
+                && duration <= 45 * 60;
+        }
+        catch { return false; }
+    }
+
+    private static bool IsVideoLikeMetadata(string? source, string? title, string? artist, string? album, double durationSeconds)
+    {
+        if (durationSeconds > 45 * 60) return true;
+        var searchable = string.Join(" ", source, title, artist, album);
+        return VideoPlatformTokens.Any(token => searchable.Contains(token, StringComparison.OrdinalIgnoreCase))
+            || VideoTitleTokens.Any(token => searchable.Contains(token, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsBrowserMediaSource(string? sourceAppUserModelId)
