@@ -5,7 +5,7 @@
 ## Что работает
 
 - Прозрачный always-on-top остров, не принимающий фокус; click-through вне капсулы и для игрового мини-HUD, чтобы оверлей не перехватывал управление игрой. При активном браузере остров чуть смещается вниз, освобождая вкладки; режим настраивается.
-- Системный медиаплеер Windows через `GlobalSystemMediaTransportControlsSessionManager`: трек/исполнитель/альбом, позиция, Play/Pause/Next/Previous. Видеосессии браузеров, включая обычный YouTube, не показываются. Громкость регулируется напрямую через Windows Core Audio.
+- Системный медиаплеер Windows через `GlobalSystemMediaTransportControlsSessionManager`: трек/исполнитель/альбом, позиция, Play/Pause/Next/Previous. В браузерах распознаются музыкальные сессии с метаданными трека (название, исполнитель, альбом и длительность); YouTube, VK Video, видеоплатформы и длинные видео/фильмы отсекаются по источнику и метаданным. Громкость регулируется напрямую через Windows Core Audio.
 - Игровой экран: CPU, RAM, GPU (если Windows предоставляет GPU Engine performance counters), ping и FPS активного окна через включённый в поставку PresentMon 2.6.1. Компактный мини-HUD закрепляется в углу, показывает FPS/CPU/GPU либо часы и имеет кнопку возврата к обычному острову.
 - Сезонная тема с мягкими снежинками, гирляндой и спокойными зимними оттенками; анимации учитывают `prefers-reduced-motion`.
 - Цитаты показываются только в обзоре приложения. Если нет таймера или медиасессии, компактный остров отображает только время.
@@ -25,7 +25,7 @@ Invoke-WebRequest https://github.com/GameTechDev/PresentMon/releases/download/v2
 npm run dist:win
 ```
 
-NSIS setup появится в `release/Dynamic-Island-Setup-0.3.13.exe`. На Windows CI эти шаги выполняются workflow `.github/workflows/windows-installer.yml`. На push/PR он прикладывает установщик как Actions artifact на 14 дней; опубликованный релиз автоматически получает установщик и updater-метаданные.
+NSIS setup появится в `release/Dynamic-Island-Setup-0.3.14.exe`. На Windows CI эти шаги выполняются workflow `.github/workflows/windows-installer.yml`. На push/PR он прикладывает установщик как Actions artifact на 14 дней; опубликованный релиз автоматически получает установщик и updater-метаданные.
 
 ## Запуск UI / desktop dev
 
