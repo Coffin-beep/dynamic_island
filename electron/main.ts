@@ -45,6 +45,7 @@ let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, met
 let latestVolumeState: Record<string, unknown> = { available: false };
 let capsuleBounds = { left: 150, right: 410, top: 0, bottom: 56 };
 let expandedPointerInside = false;
+let textInputFocusTimer: NodeJS.Timeout | null = null;
 type Reminder = { id: string; text: string; dueAt: number; state: 'scheduled' | 'due' };
 let reminders: Reminder[] = [];
 const reminderTimers = new Map<string, NodeJS.Timeout>();
@@ -238,6 +239,21 @@ function setIslandIgnoreMouseEvents(ignore: boolean) {
 function setExpandedMouseInteractive(interactive: boolean) {
   expandedPointerInside = interactive;
   if (expanded && !gameHudEnabled) setIslandIgnoreMouseEvents(!interactive);
+}
+
+function setIslandTextInputFocused(focused: boolean) {
+  if (textInputFocusTimer) clearTimeout(textInputFocusTimer);
+  textInputFocusTimer = null;
+  if (!island || island.isDestroyed() || !expanded || gameHudEnabled) return;
+  if (focused) {
+    island.setFocusable(true);
+    island.focus();
+    return;
+  }
+  textInputFocusTimer = setTimeout(() => {
+    textInputFocusTimer = null;
+    if (island && !island.isDestroyed() && !gameHudEnabled) island.setFocusable(false);
+  }, 350);
 }
 
 function createIsland() {
@@ -654,6 +670,7 @@ app.whenReady().then(() => {
     if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
   });
   ipcMain.on('island:expanded-pointer', (_event, interactive: boolean) => setExpandedMouseInteractive(interactive === true));
+  ipcMain.on('island:text-input-focused', (_event, focused: boolean) => setIslandTextInputFocused(focused === true));
   ipcMain.on('island:click-through', (_event, enabled: boolean) => setIslandIgnoreMouseEvents(enabled));
   ipcMain.on('island:game-hud-control-bounds', (_event, rawBounds: unknown) => {
     if (typeof rawBounds !== 'object' || rawBounds === null) return;
@@ -677,6 +694,9 @@ app.whenReady().then(() => {
     if (!island || island.isDestroyed()) return;
     if (gameHudEnabled) {
       expanded = false;
+      if (textInputFocusTimer) clearTimeout(textInputFocusTimer);
+      textInputFocusTimer = null;
+      island.setFocusable(false);
       island.setBounds(gameHudBounds());
       setIslandIgnoreMouseEvents(true);
       const pid = gameHudDisplay === 'metrics' ? Number(lastMetrics.foregroundPid || 0) : 0;
@@ -701,6 +721,9 @@ app.whenReady().then(() => {
       sendToRenderer('island:media', latestMediaState);
       sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
     } else {
+      if (textInputFocusTimer) clearTimeout(textInputFocusTimer);
+      textInputFocusTimer = null;
+      island.setFocusable(false);
       shrinkWindowTimer = setTimeout(() => {
         if (!expanded && island && !island.isDestroyed() && !gameHudEnabled) island.setBounds(standardIslandBounds());
         shrinkWindowTimer = null;
@@ -737,6 +760,7 @@ app.on('will-quit', () => {
   if (pointerTimer) clearInterval(pointerTimer);
   if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
   if (updateWatchdog) clearTimeout(updateWatchdog);
+  if (textInputFocusTimer) clearTimeout(textInputFocusTimer);
   for (const timer of reminderTimers.values()) clearTimeout(timer);
   reminderTimers.clear();
   stopPresentMon();
