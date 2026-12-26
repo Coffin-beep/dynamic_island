@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowUpRight, Bell, Check, ChevronDown, CircleHelp, Cpu, Disc3,
   Gamepad2, Languages, Minus, Monitor, Moon, MoreHorizontal, Music2, Pause, Play, Plus,
-  Quote, Settings2, SkipBack, SkipForward, Snowflake, Sparkles, Sun, Timer, Volume2, X,
+  Quote, RotateCcw, Settings2, SkipBack, SkipForward, Snowflake, Sparkles, Sun, Timer, Volume2, X,
 } from 'lucide-react';
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
@@ -41,6 +41,10 @@ function App() {
   const volumeCommandTimer = useRef<number | undefined>(undefined);
   const [seconds, setSeconds] = useState(0);
   const [timerOn, setTimerOn] = useState(false);
+  const [timerMinutes, setTimerMinutes] = useState('5');
+  const timerDurationMinutes = Math.min(180, Math.max(1, Number.parseInt(timerMinutes, 10) || 1));
+  const timerAudioRef = useRef<AudioContext | null>(null);
+  const timerNoticeTimeout = useRef<number | undefined>(undefined);
   const [trackSeconds, setTrackSeconds] = useState(92);
   const [notice, setNotice] = useState('');
   const [clock, setClock] = useState(new Date());
@@ -56,9 +60,38 @@ function App() {
   const [reminderText, setReminderText] = useState('');
   const [reminderMinutes, setReminderMinutes] = useState(25);
   const [reminderError, setReminderError] = useState('');
+  const receiveReminders = useCallback((next: Reminder[]) => setReminders(next), []);
 
   const time = useMemo(() => clock.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), [clock]);
   const date = useMemo(() => clock.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' }), [clock]);
+
+  const unlockTimerAudio = () => {
+    try {
+      if (!window.AudioContext) return;
+      const context = timerAudioRef.current ?? new window.AudioContext({ latencyHint: 'interactive' });
+      timerAudioRef.current = context;
+      if (context.state === 'suspended') void context.resume().catch(() => undefined);
+    } catch { /* The timer still works silently if audio is unavailable. */ }
+  };
+  const playTimerChime = () => {
+    const context = timerAudioRef.current;
+    if (!context || context.state !== 'running') return;
+    const startAt = context.currentTime + 0.03;
+    [659.25, 783.99, 987.77].forEach((frequency, index) => {
+      const start = startAt + index * 0.16;
+      const oscillator = context.createOscillator();
+      const envelope = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(frequency, start);
+      envelope.gain.setValueAtTime(0.0001, start);
+      envelope.gain.exponentialRampToValueAtTime(0.025, start + 0.025);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, start + 0.48);
+      oscillator.connect(envelope);
+      envelope.connect(context.destination);
+      oscillator.start(start);
+      oscillator.stop(start + 0.5);
+    });
+  };
 
   useEffect(() => {
     const bridge = window.islandBridge;
@@ -71,10 +104,10 @@ function App() {
       clockId = window.setInterval(() => setClock(new Date()), 60_000);
     }, 60_000 - (Date.now() % 60_000));
     const unsubscribers = bridge ? [
-      bridge.onMedia(payload => setMedia(current => ({ ...payload, artwork: payload.artwork === undefined ? (payload.available ? current.artwork : undefined) : payload.artwork }))), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(current => metricsEqual(current, payload) ? current : payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(setReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
+      bridge.onMedia(payload => setMedia(current => ({ ...payload, artwork: payload.artwork === undefined ? (payload.available ? current.artwork : undefined) : payload.artwork }))), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(current => metricsEqual(current, payload) ? current : payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(receiveReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
     ] : [];
     bridge?.getUpdateStatus().then(setUpdateStatus).catch(() => undefined);
-    bridge?.listReminders().then(setReminders).catch(() => undefined);
+    bridge?.listReminders().then(receiveReminders).catch(() => undefined);
     return () => { window.clearTimeout(clockTimeout); if (clockId) window.clearInterval(clockId); unsubscribers.forEach(unsubscribe => unsubscribe()); };
   }, []);
 
@@ -128,12 +161,23 @@ function App() {
 
   useEffect(() => {
     if (!timerOn) return;
-    const id = window.setInterval(() => setSeconds(s => {
-      if (s <= 1) { setTimerOn(false); setNotice('Таймер завершён'); window.setTimeout(() => setNotice(''), 3500); return 0; }
-      return s - 1;
-    }), 1000);
+    const id = window.setInterval(() => setSeconds(remaining => Math.max(0, remaining - 1)), 1000);
     return () => window.clearInterval(id);
   }, [timerOn]);
+
+  useEffect(() => {
+    if (!timerOn || seconds !== 0) return;
+    setTimerOn(false);
+    setNotice('Таймер завершён');
+    playTimerChime();
+    if (timerNoticeTimeout.current !== undefined) window.clearTimeout(timerNoticeTimeout.current);
+    timerNoticeTimeout.current = window.setTimeout(() => setNotice(''), 5000);
+  }, [seconds, timerOn]);
+
+  useEffect(() => () => {
+    if (timerNoticeTimeout.current !== undefined) window.clearTimeout(timerNoticeTimeout.current);
+    if (timerAudioRef.current && timerAudioRef.current.state !== 'closed') void timerAudioRef.current.close();
+  }, []);
 
   useEffect(() => { if (settingsLoaded) window.islandBridge?.setExpanded(expanded); }, [expanded, settingsLoaded]);
   useEffect(() => {
@@ -199,6 +243,15 @@ function App() {
     if (!current.gameHudEnabled) return;
     persist({ ...current, gameHudEnabled: false });
   };
+  useEffect(() => {
+    if (!settingsLoaded || !reminders.some(reminder => reminder.state === 'due')) return;
+    disableGameHud();
+    setExpanded(true);
+    setSettingsOpen(false);
+    setActiveTab('overview');
+    setTranslationOpen(false);
+    setReminderOpen(true);
+  }, [reminders, settingsLoaded]);
   const openTranslation = () => {
     setExpanded(true); setSettingsOpen(false); setActiveTab('overview'); setTranslationOpen(true); setReminderOpen(false); setTranslationError('');
   };
@@ -236,6 +289,8 @@ function App() {
   const fmt = (n: number) => `${String(Math.floor(Math.max(0, n) / 60)).padStart(2, '0')}:${String(Math.floor(Math.max(0, n) % 60)).padStart(2, '0')}`;
   const activePlaying = media.available ? Boolean(media.isPlaying) : playing;
   const timerVisible = timerOn || seconds > 0;
+  const timerDisplaySeconds = timerOn || seconds > 0 ? seconds : notice === 'Таймер завершён' ? 0 : timerDurationMinutes * 60;
+  const timerProgress = Math.min(100, timerDisplaySeconds / (timerDurationMinutes * 60) * 100);
   const capsuleHasStatus = timerVisible || media.available;
   const shownTrack = media.available ? media.title || 'Без названия' : 'Нет системного трека';
   const shownArtist = media.available ? [media.artist, media.album].filter(Boolean).join(' · ') || 'Медиасессия Windows' : 'Запустите музыку для управления';
@@ -260,7 +315,31 @@ function App() {
     const result = await window.islandBridge?.checkForUpdates();
     if (result) setUpdateStatus(result);
   };
-  const startTimer = () => { if (!seconds) setSeconds(5 * 60); setTimerOn(v => !v); };
+  const changeTimerMinutes = (raw: string) => {
+    setTimerMinutes(raw);
+    if (!timerOn && raw.trim()) {
+      const value = Math.min(180, Math.max(1, Number.parseInt(raw, 10) || 1));
+      setSeconds(value * 60);
+      setNotice('');
+    }
+  };
+  const adjustTimerMinutes = (amount: number) => {
+    const value = Math.min(180, Math.max(1, timerDurationMinutes + amount));
+    setTimerMinutes(String(value));
+    if (!timerOn) setSeconds(value * 60);
+    setNotice('');
+  };
+  const normalizeTimerMinutes = () => {
+    setTimerMinutes(String(timerDurationMinutes));
+    if (!timerOn) setSeconds(timerDurationMinutes * 60);
+  };
+  const startTimer = () => {
+    if (timerOn) { setTimerOn(false); return; }
+    if (!seconds) setSeconds(timerDurationMinutes * 60);
+    setNotice('');
+    unlockTimerAudio();
+    setTimerOn(true);
+  };
   const dueReminder = reminders.find(reminder => reminder.state === 'due');
 
   if (!settingsLoaded) return null;
@@ -268,9 +347,9 @@ function App() {
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''} ${settings.gameHudEnabled ? 'is-game-hud' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
       {settings.snow && expanded && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${14 + (i % 5) * 2}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}</div>}
-      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
+      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''} ${translationOpen ? 'translation-expanded' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
         <div className="capsule-wrap">
-          {settings.snow && <span className="seasonal-lights" aria-hidden="true"><i /><i /><i /><i /><i /><i /></span>}
+          {settings.snow && <span className="seasonal-lights" aria-hidden="true">{Array.from({ length: 32 }, (_, index) => <i key={index} style={{ '--led-index': index } as React.CSSProperties} />)}</span>}
           <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
             {capsuleHasStatus && <span className="capsule-led"><span className="live-dot" /></span>}
             <span className="capsule-time">{time}</span>
@@ -329,7 +408,7 @@ function App() {
                 <div className="welcome-row"><div><span className="eyebrow">Рабочее пространство</span><h1>Всё под контролем.</h1><p>Умный статус — всегда под рукой, ничего лишнего.</p></div><div className="date-orb"><span>{clock.toLocaleDateString('ru-RU', { day: '2-digit' })}</span><small>{clock.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '')}</small></div></div>
                 <div className="content-grid">
                   <article className="media-card"><div className="card-kicker"><span><Disc3 size={13} /> {media.available ? 'Сейчас играет' : 'Медиаплеер Windows'}</span><MoreHorizontal size={16} /></div><div className="track-row"><div className={`album-art ${media.available && media.artwork ? 'album-art-real' : ''}`}>{media.available && media.artwork ? <img src={media.artwork} alt={`Обложка ${shownTrack}`} /> : <><div className="art-sun" /><div className="art-ridge ridge-one" /><div className="art-ridge ridge-two" /><span>ISLAND<br />LIVE</span></>}</div><div className="track-info"><strong>{shownTrack}</strong><span>{shownArtist}</span><div className="progress-track"><span style={{ width: `${progress}%` }} /></div><div className="track-time"><span>{fmt(shownPosition)}</span><span>{shownDuration ? `−${fmt(shownDuration - shownPosition)}` : '--:--'}</span></div></div></div><div className="player-controls"><button title="Предыдущий трек" onClick={() => mediaAction('previous')}><SkipBack size={17} fill="currentColor" /></button><button className="play-button" title={activePlaying ? 'Пауза' : 'Воспроизвести'} onClick={() => mediaAction('playPause')}>{activePlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button><button title="Следующий трек" onClick={() => mediaAction('next')}><SkipForward size={17} fill="currentColor" /></button><div className="control-divider" /><label className="volume-control" title={volumeError || 'Системная громкость Windows'}><Volume2 size={15} /><input className="volume-slider volume-slider-wide" aria-label="Системная громкость Windows" type="range" min="0" max="100" value={volume} disabled={Boolean(window.islandBridge?.isDesktop && !volumeAvailable)} onChange={event => setSystemVolume(Number(event.target.value))} /></label></div></article>
-                  <div className="side-stack"><article className="quick-card timer-card" onClick={() => setActiveTab('timer')}><div className="quick-icon timer-icon"><Timer size={16} /></div><div className="quick-main"><span>Таймер</span><strong>{timerOn ? fmt(seconds) : seconds ? fmt(seconds) : '05:00'}</strong></div><button aria-label="Старт таймера" onClick={e => { e.stopPropagation(); startTimer(); }}>{timerOn ? <Pause size={14} /> : <Play size={14} />}</button></article><article className="quick-card volume-card"><div className="quick-icon"><Volume2 size={16} /></div><div className="quick-main"><span>{volumeAvailable || !window.islandBridge?.isDesktop ? 'Громкость' : 'Нет аудио'}</span><strong>{volume}<small>%</small></strong></div><input className="volume-slider" aria-label="Системная громкость Windows" type="range" min="0" max="100" value={volume} disabled={Boolean(window.islandBridge?.isDesktop && !volumeAvailable)} onChange={event => setSystemVolume(Number(event.target.value))} title={volumeError || 'Системная громкость Windows'} /></article><button className="translate-card" onClick={openTranslation}><div className="translate-icon"><Languages size={17} /></div><div><strong>Быстрый перевод</strong><span>{translateBusy ? 'Переводим…' : translationOutput || 'Вставить текст · Ctrl + Alt + T'}</span></div><ArrowUpRight size={15} className="translate-arrow" /></button></div>
+                  <div className="side-stack"><article className="quick-card timer-card" onClick={() => setActiveTab('timer')}><div className="quick-icon timer-icon"><Timer size={16} /></div><div className="quick-main"><span>Таймер</span><strong>{fmt(timerDisplaySeconds)}</strong></div><button aria-label="Старт таймера" onClick={e => { e.stopPropagation(); startTimer(); }}>{timerOn ? <Pause size={14} /> : <Play size={14} />}</button></article><article className="quick-card volume-card"><div className="quick-icon"><Volume2 size={16} /></div><div className="quick-main"><span>{volumeAvailable || !window.islandBridge?.isDesktop ? 'Громкость' : 'Нет аудио'}</span><strong>{volume}<small>%</small></strong></div><input className="volume-slider" aria-label="Системная громкость Windows" type="range" min="0" max="100" value={volume} disabled={Boolean(window.islandBridge?.isDesktop && !volumeAvailable)} onChange={event => setSystemVolume(Number(event.target.value))} title={volumeError || 'Системная громкость Windows'} /></article><button className="translate-card" onClick={openTranslation}><div className="translate-icon"><Languages size={17} /></div><div><strong>Быстрый перевод</strong><span>{translateBusy ? 'Переводим…' : translationOutput || 'Вставить текст · Ctrl + Alt + T'}</span></div><ArrowUpRight size={15} className="translate-arrow" /></button></div>
                 </div>
                 <div className="overview-quote"><Quote size={15} aria-hidden="true" /><div><span>МЫСЛЬ МОМЕНТА</span><p>{quotes[quoteIndex]}</p></div></div>
                 {translationOpen && <section className="translation-box"><div className="utility-panel-heading"><div><strong>Перевод текста</strong><span>Автоопределение языка → русский</span></div><button className="icon-button" onClick={() => setTranslationOpen(false)} aria-label="Закрыть перевод"><X size={15} /></button></div><form onSubmit={event => { event.preventDefault(); void translateSelectedText(translationInput); }}><textarea value={translationInput} maxLength={5000} onChange={event => { setTranslationInput(event.target.value); setTranslationError(''); }} placeholder="Вставьте или введите текст…" /><div className="translation-actions"><small>Выделение отправится в Google Translate только после нажатия «Перевести». До 5 000 символов.</small><button className="update-button" type="submit" disabled={translateBusy || !translationInput.trim()}>{translateBusy ? 'Переводим…' : 'Перевести'}</button></div></form>{translationError && <p className="utility-error">{translationError}</p>}{translationOutput && <div className="translation-result"><span>Перевод</span><p>{translationOutput}</p></div>}</section>}
@@ -339,8 +418,8 @@ function App() {
                 <button className="hint-link" onClick={openTranslation}><Languages size={13} /> Открыть перевод <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>T</kbd><ArrowUpRight size={12} /></button>
               </div>}
               {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span><button className="game-hud-enable" onClick={() => update('gameHudEnabled', true)}>В угол <ArrowUpRight size={13} /></button></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
-              {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">Фокус-сессия</span><h2>{timerOn ? 'Хороший темп.' : 'Время для фокуса.'}</h2><p>Запустите таймер — обратный отсчёт появится в компактной капсуле.</p></div><div className="timer-face"><div className="timer-face-inner"><span>{fmt(seconds || 300)}</span><small>Минуты · секунды</small></div></div><div className="timer-actions"><button className="timer-adjust" onClick={() => setSeconds(s => Math.max(60, (s || 300) - 60))}><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" onClick={() => setSeconds(s => (s || 300) + 60)}><Plus size={15} /> 1 мин</button></div></div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.12</span></footer>
+              {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">ФОКУС-СЕССИЯ</span><h2>{notice === 'Таймер завершён' ? 'Отличная работа!' : timerOn ? 'Хороший темп.' : seconds ? 'Небольшая пауза.' : 'Время для фокуса.'}</h2><p>{timerOn ? 'Оставайтесь в своём ритме — время видно и в компактной капсуле.' : seconds ? 'Таймер на паузе. Продолжите или измените длительность.' : 'Выберите время и посвятите его одному важному делу.'}</p><label className="timer-duration-field"><span>Длительность</span><div><input type="number" min="1" max="180" step="1" value={timerMinutes} disabled={timerOn} onChange={event => changeTimerMinutes(event.target.value)} onBlur={normalizeTimerMinutes} aria-label="Длительность таймера в минутах" /><small>мин</small></div></label></div><div className="timer-face" style={{ background: `conic-gradient(var(--accent) 0 ${timerProgress}%, rgba(255,255,255,.07) ${timerProgress}% 100%)` }}><div className="timer-face-inner"><span>{fmt(timerDisplaySeconds)}</span><small>{timerOn ? 'ОСТАЛОСЬ' : 'МИНУТЫ · СЕКУНДЫ'}</small></div></div><div className="timer-actions"><button className="timer-adjust" disabled={timerOn || timerDurationMinutes <= 1} onClick={() => adjustTimerMinutes(-1)} aria-label="Уменьшить на минуту"><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds && seconds < timerDurationMinutes * 60 ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" disabled={timerOn || timerDurationMinutes >= 180} onClick={() => adjustTimerMinutes(1)} aria-label="Увеличить на минуту"><Plus size={15} /> 1 мин</button><button className="timer-reset" onClick={() => { setTimerOn(false); setSeconds(0); setNotice(''); }} title="Сбросить таймер" aria-label="Сбросить таймер"><RotateCcw size={14} /></button></div>{notice === 'Таймер завершён' && <div className="timer-complete" role="status"><Check size={14} /> Время вышло — хорошая работа. Пора немного отдохнуть.</div>}</div>}
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.13</span></footer>
             </>
           )}
           </>}

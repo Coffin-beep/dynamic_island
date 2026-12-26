@@ -168,17 +168,32 @@ function publishReminders() {
   sendToRenderer('island:reminders', reminders);
 }
 
+function showReminder(reminder: Reminder) {
+  island?.showInactive();
+  enforceIslandOnTop();
+  sendToRenderer('island:open-reminders');
+  try {
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({ title: 'Dynamic Island · напоминание', body: reminder.text });
+    notification.on('click', () => {
+      island?.showInactive();
+      enforceIslandOnTop();
+      sendToRenderer('island:open-reminders');
+    });
+    notification.show();
+  } catch (error) {
+    // The in-app reminder panel remains the fallback when OS notifications are unavailable.
+    console.warn('Could not show reminder notification:', error);
+  }
+}
+
 function fireReminder(id: string) {
   reminderTimers.delete(id);
   const reminder = reminders.find(item => item.id === id);
   if (!reminder || reminder.state === 'due') return;
   reminder.state = 'due';
   publishReminders();
-  if (Notification.isSupported()) {
-    const notification = new Notification({ title: 'Dynamic Island · напоминание', body: reminder.text });
-    notification.on('click', () => { island?.showInactive(); sendToRenderer('island:open-reminders'); });
-    notification.show();
-  }
+  showReminder(reminder);
 }
 
 function scheduleReminder(reminder: Reminder) {
