@@ -4,6 +4,7 @@ import {
   Gamepad2, Languages, Minus, Monitor, Moon, MoreHorizontal, Music2, Pause, Play, Plus,
   Quote, RotateCcw, Settings2, SkipBack, SkipForward, Snowflake, Sparkles, Sun, Timer, Volume2, X,
 } from 'lucide-react';
+import { isPointInsideRoundedRect } from '../../electron/capsuleGeometry';
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
 const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true, gameHudEnabled: false, gameHudCorner: 'top-right', gameHudDisplay: 'metrics', browserSafeMode: true };
@@ -21,6 +22,15 @@ const themes: { id: Theme; label: string; icon: typeof Moon; color: string }[] =
   { id: 'terminal', label: 'Терминал', icon: Monitor, color: '#07120c' },
 ];
 
+function isPointerInsideElement(element: HTMLElement, clientX: number, clientY: number) {
+  const rect = element.getBoundingClientRect();
+  const scale = element.offsetWidth > 0 ? rect.width / element.offsetWidth : 1;
+  const radius = Math.min(Number.parseFloat(getComputedStyle(element).borderTopLeftRadius) * scale || 0, rect.width / 2, rect.height / 2);
+  return isPointInsideRoundedRect(clientX, clientY, {
+    left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, radius,
+  });
+}
+
 function App() {
   const [settings, setSettings] = useState<IslandSettings>(defaults);
   const [settingsLoaded, setSettingsLoaded] = useState(() => !window.islandBridge?.isDesktop);
@@ -29,6 +39,8 @@ function App() {
   const [panelHasBeenOpened, setPanelHasBeenOpened] = useState(false);
   const panelContentMounted = expanded || panelHasBeenOpened;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
   const [settingsTab, setSettingsTab] = useState<'appearance' | 'behavior' | 'updates'>('appearance');
   const [playing, setPlaying] = useState(false);
   const [media, setMedia] = useState<MediaState>({ available: false });
@@ -144,26 +156,37 @@ function App() {
     const bridge = window.islandBridge;
     if (!expanded || !panel || !capsule || !bridge) return;
     let lastInteractive: boolean | undefined;
+    let collapseTimer: number | undefined;
+    const cancelCollapse = () => {
+      if (collapseTimer !== undefined) window.clearTimeout(collapseTimer);
+      collapseTimer = undefined;
+    };
+    const scheduleCollapse = () => {
+      if (settingsOpenRef.current || collapseTimer !== undefined) return;
+      collapseTimer = window.setTimeout(() => {
+        collapseTimer = undefined;
+        if (!settingsOpenRef.current) setExpanded(false);
+      }, 140);
+    };
     const reportPointer = (event: MouseEvent) => {
-      const point = { x: event.clientX, y: event.clientY };
-      const inside = [panel, capsule].some(element => {
-        const rect = element.getBoundingClientRect();
-        return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
-      });
+      const inside = isPointerInsideElement(panel, event.clientX, event.clientY)
+        || isPointerInsideElement(capsule, event.clientX, event.clientY);
+      if (inside) cancelCollapse();
+      else scheduleCollapse();
       if (inside !== lastInteractive) {
         lastInteractive = inside;
         bridge.setExpandedMouseInteractive(inside);
       }
     };
     const onLeave = () => {
-      if (lastInteractive !== false) {
-        lastInteractive = false;
-        bridge.setExpandedMouseInteractive(false);
-      }
+      lastInteractive = false;
+      bridge.setExpandedMouseInteractive(false);
+      scheduleCollapse();
     };
     window.addEventListener('mousemove', reportPointer);
     document.documentElement.addEventListener('mouseleave', onLeave);
     return () => {
+      cancelCollapse();
       window.removeEventListener('mousemove', reportPointer);
       document.documentElement.removeEventListener('mouseleave', onLeave);
     };
@@ -371,10 +394,12 @@ function App() {
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''} ${settings.gameHudEnabled ? 'is-game-hud' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
       {settings.snow && expanded && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${14 + (i % 5) * 2}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}</div>}
-      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''} ${translationOpen && activeTab === 'overview' ? 'translation-expanded' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
+      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''} ${translationOpen && activeTab === 'overview' ? 'translation-expanded' : ''}`}>
         <div className="capsule-wrap">
           {settings.snow && <span className="seasonal-lights" aria-hidden="true">{Array.from({ length: 24 }, (_, index) => <i key={index} />)}</span>}
-          <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
+          <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onMouseEnter={event => {
+            if (settings.autoExpand && isPointerInsideElement(event.currentTarget, event.clientX, event.clientY)) setExpanded(true);
+          }} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
             {capsuleHasStatus && <span className="capsule-led"><span className="live-dot" /></span>}
             <span className="capsule-time">{time}</span>
             {capsuleHasStatus && <>

@@ -8,8 +8,7 @@
 .desktop-stage.seasonal::before { display: none; }
 .seasonal .capsule { background: rgba(10,15,13,.94); border-color: transparent; box-shadow: none; }
 .seasonal .capsule-clock-only { background: rgba(8,12,11,.94); border-color: transparent; }
-.seasonal .capsule:hover { transform: none; border-color: color-mix(in srgb, var(--accent) 32%, transparent); box-shadow: 0 0 15px color-mix(in srgb, var(--accent) 14%, transparent); }
-.seasonal .capsule:hover::before { opacity: 1; transform: scale(1); }
+.seasonal .capsule:hover { transform: none; border-color: color-mix(in srgb, var(--accent) 38%, transparent); box-shadow: none; }
 .seasonal .capsule::after { display: none; }
 .seasonal .expanded-panel { background: radial-gradient(ellipse at 8% 0%, rgba(91,141,116,.12), transparent 34%), linear-gradient(145deg, rgba(23,31,28,.985), rgba(13,18,17,.99)); border-color: rgba(195,216,187,.16); }
 .seasonal .panel-topline, .seasonal .tabs, .seasonal .panel-footer { border-color: rgba(198,215,190,.1); }
@@ -31,4 +30,4 @@
 .theme-light.seasonal .overview-quote { background: linear-gradient(110deg, rgba(75,125,82,.07), rgba(191,153,78,.05)); border-color: rgba(70,103,74,.15); }
 .theme-light.seasonal .overview-quote p { color: #39473a; }
 .theme-light.seasonal .overview-quote span { color: #68776a; }
-@media (prefers-reduced-motion: reduce) { .seasonal .capsule, .seasonal .capsule::before { transition: none !important; } .seasonal .capsule:hover::before { opacity: 0; transform: none; } .seasonal .seasonal-lights i, .seasonal .snow-layer>i { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .seasonal .capsule::before { animation: none !important; transform: none !important; transition: opacity .1s ease !important; } .seasonal .capsule:hover::before { opacity: .68 !important; } .seasonal .seasonal-lights i, .seasonal .snow-layer>i { animation: none !important; } }
