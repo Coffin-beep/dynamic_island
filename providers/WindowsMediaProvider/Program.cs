@@ -14,7 +14,8 @@ internal static class Program
     private static readonly SemaphoreSlim MediaUpdateLock = new(1, 1);
     private static readonly SemaphoreSlim VolumeLock = new(1, 1);
     private static readonly SemaphoreSlim OutputLock = new(1, 1);
-    private static readonly string[] BrowserMediaTokens = { "arc", "brave", "browser", "chrome", "chromium", "firefox", "librewolf", "msedge", "microsoftedge", "opera", "vivaldi", "waterfox", "yandex" };
+    private static readonly string[] BrowserMediaTokens = { "arc", "brave", "browser", "chrome", "chromium", "firefox", "librewolf", "msedge", "microsoftedge", "opera", "vivaldi", "waterfox", "yandex", "vkontakte", "vk" };
+    private static readonly string[] MusicServiceTokens = { "music.yandex", "yandex.music", "yandex music", "yandexmusic", "яндекс музыка", "vk.com/music", "vk.com/audio", "music.vk", "vk.music", "vk_music", "vkmusic", "vk music", "vkontakte music", "вк музыка", "вконтакте музыка" };
     private static readonly string[] VideoPlatformTokens = { "youtube", "youtu.be", "netflix", "disney+", "disneyplus", "prime video", "amazon video", "hulu", "hbo", "max.com", "paramount+", "peacock", "crunchyroll", "vimeo", "dailymotion", "tubi", "plex", "twitch", "apple tv", "ivi", "okko", "kinopoisk", "rutube", "wink", "vk video", "vkvideo", "video.vk.com", "vk.com/video", "вк видео", "вконтакте видео" };
     private static readonly string[] VideoTitleTokens = { "official video", "music video", "video clip", "trailer", "full movie", "full film", "episode", "season ", "s01e", "s02e", "фильм", "трейлер", "эпизод", "серия", "сезон", "видеоклип", "смотреть онлайн", "полная версия" };
     private static ulong _lastIdle, _lastKernel, _lastUser;
@@ -217,6 +218,17 @@ internal static class Program
         if (current is not null && !sessions.Contains(current)) sessions.Insert(0, current);
         if (current is not null) sessions = sessions.OrderByDescending(session => ReferenceEquals(session, current)).ToList();
 
+        // Windows marks the media session currently controlling system playback as current.
+        // Prefer it before unrelated stale sessions so browser music is not hidden by another player.
+        if (current is not null && IsSessionPlaying(current))
+        {
+            if (IsBrowserMediaSource(current.SourceAppUserModelId))
+            {
+                if (await IsBrowserMusicSessionAsync(current)) return current;
+            }
+            else if (!await IsVideoLikeSessionAsync(current)) return current;
+        }
+
         foreach (var session in sessions)
         {
             if (IsBrowserMediaSource(session.SourceAppUserModelId) || !IsSessionPlaying(session)) continue;
@@ -262,18 +274,28 @@ internal static class Program
         {
             var properties = await session.TryGetMediaPropertiesAsync();
             var duration = Math.Max(0, session.GetTimelineProperties().EndTime.TotalSeconds);
-            if (IsVideoLikeMetadata(session.SourceAppUserModelId, properties.Title, properties.Artist, properties.AlbumTitle, duration)) return false;
-            return !string.IsNullOrWhiteSpace(properties.Title)
-                && (duration <= 0 || duration >= 15)
-                && duration <= 45 * 60;
+            var source = session.SourceAppUserModelId;
+            if (IsVideoLikeMetadata(source, properties.Title, properties.Artist, properties.AlbumTitle, duration)) return false;
+
+            // Some web players publish only artist/album at startup, or omit duration entirely.
+            var hasMetadata = !string.IsNullOrWhiteSpace(properties.Title)
+                || !string.IsNullOrWhiteSpace(properties.Artist)
+                || !string.IsNullOrWhiteSpace(properties.AlbumTitle);
+            if (!hasMetadata) return false;
+
+            var searchable = string.Join(" ", source, properties.Title, properties.Artist, properties.AlbumTitle);
+            if (MusicServiceTokens.Any(token => searchable.Contains(token, StringComparison.OrdinalIgnoreCase))) return true;
+            return (duration <= 0 || duration >= 15) && duration <= 45 * 60;
         }
         catch { return false; }
     }
 
     private static bool IsVideoLikeMetadata(string? source, string? title, string? artist, string? album, double durationSeconds)
     {
-        if (durationSeconds > 45 * 60) return true;
         var searchable = string.Join(" ", source, title, artist, album);
+        // Prefer an explicit music-service identity over generic duration/title video heuristics.
+        if (MusicServiceTokens.Any(token => searchable.Contains(token, StringComparison.OrdinalIgnoreCase))) return false;
+        if (durationSeconds > 45 * 60) return true;
         return VideoPlatformTokens.Any(token => searchable.Contains(token, StringComparison.OrdinalIgnoreCase))
             || VideoTitleTokens.Any(token => searchable.Contains(token, StringComparison.OrdinalIgnoreCase));
     }
