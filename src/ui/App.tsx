@@ -35,6 +35,9 @@ function App() {
   const [metrics, setMetrics] = useState<SystemMetrics>({ cpu: null, gpu: null, ram: null, ping: null, fps: null, fpsAvailable: false });
   const [providerStatus, setProviderStatus] = useState<ProviderStatus>({});
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: 'idle' });
+  const [startupStatus, setStartupStatus] = useState<StartupStatus>({ available: false, enabled: false });
+  const [startupBusy, setStartupBusy] = useState(false);
+  const [startupError, setStartupError] = useState('');
   const [volume, setVolume] = useState(64);
   const [volumeAvailable, setVolumeAvailable] = useState(false);
   const [volumeError, setVolumeError] = useState('');
@@ -107,6 +110,7 @@ function App() {
       bridge.onMedia(payload => setMedia(current => ({ ...payload, artwork: payload.artwork === undefined ? (payload.available ? current.artwork : undefined) : payload.artwork }))), bridge.onMediaTimeline(timeline => setMedia(current => current.available ? { ...current, ...timeline } : current)), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(current => metricsEqual(current, payload) ? current : payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(receiveReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
     ] : [];
     bridge?.getUpdateStatus().then(setUpdateStatus).catch(() => undefined);
+    bridge?.getLaunchAtStartup().then(setStartupStatus).catch(() => undefined);
     bridge?.listReminders().then(receiveReminders).catch(() => undefined);
     return () => { window.clearTimeout(clockTimeout); if (clockId) window.clearInterval(clockId); unsubscribers.forEach(unsubscribe => unsubscribe()); };
   }, []);
@@ -115,15 +119,23 @@ function App() {
     const capsule = document.querySelector<HTMLElement>('.capsule');
     const bridge = window.islandBridge;
     if (!capsule || !bridge) return;
+    let previousBounds = '';
     const reportBounds = () => {
       const rect = capsule.getBoundingClientRect();
-      bridge.setCapsuleBounds({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+      const scale = capsule.offsetWidth > 0 ? rect.width / capsule.offsetWidth : 1;
+      const radius = Math.min(Number.parseFloat(getComputedStyle(capsule).borderTopLeftRadius) * scale || 0, rect.width / 2, rect.height / 2);
+      const values = [rect.left, rect.right, rect.top, rect.bottom, radius];
+      const signature = values.map(value => Math.round(value * 2) / 2).join(':');
+      if (signature === previousBounds) return;
+      previousBounds = signature;
+      bridge.setCapsuleBounds({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, radius });
     };
     reportBounds();
     const observer = new ResizeObserver(reportBounds);
     observer.observe(capsule);
     window.addEventListener('resize', reportBounds);
-    return () => { observer.disconnect(); window.removeEventListener('resize', reportBounds); };
+    window.addEventListener('mousemove', reportBounds, { passive: true });
+    return () => { observer.disconnect(); window.removeEventListener('resize', reportBounds); window.removeEventListener('mousemove', reportBounds); };
   }, []);
 
   useEffect(() => {
@@ -315,6 +327,18 @@ function App() {
     const result = await window.islandBridge?.checkForUpdates();
     if (result) setUpdateStatus(result);
   };
+  const toggleLaunchAtStartup = async (enabled: boolean) => {
+    setStartupBusy(true);
+    setStartupError('');
+    try {
+      const result = await window.islandBridge?.setLaunchAtStartup(enabled);
+      if (!result) throw new Error('Автозапуск доступен в установленной версии для Windows.');
+      setStartupStatus(result);
+    } catch (error) {
+      setStartupError(error instanceof Error ? error.message : 'Не удалось изменить настройку автозапуска.');
+      setStartupStatus(current => ({ ...current, enabled: !enabled }));
+    } finally { setStartupBusy(false); }
+  };
   const changeTimerMinutes = (raw: string) => {
     setTimerMinutes(raw);
     if (!timerOn && raw.trim()) {
@@ -387,6 +411,8 @@ function App() {
                   <div className="settings-group-label">Обычный остров</div>
                   <div className="settings-row slider-row"><div className="setting-label">Положение<span>отступ от верхнего края</span></div><div className="slider-wrap"><input aria-label="Положение острова" type="range" min="-12" max="56" value={settings.offsetY} onChange={e => update('offsetY', Number(e.target.value))} /><span>{settings.offsetY > 0 ? `+${settings.offsetY}` : settings.offsetY}px</span></div></div>
                   <div className="settings-row"><div className="setting-label">Браузерный режим<span>сдвигать ниже панели вкладок</span></div><input className="hud-toggle" type="checkbox" checked={settings.browserSafeMode} onChange={e => update('browserSafeMode', e.target.checked)} /></div>
+                  <div className="settings-row"><div className="setting-label">Запуск с Windows<span>{startupBusy ? 'Сохраняем настройку…' : startupStatus.available ? 'Открывать остров при входе в систему' : 'Доступно в установленной версии Windows'}</span></div><input className="hud-toggle" type="checkbox" checked={startupStatus.enabled} disabled={!startupStatus.available || startupBusy} onChange={event => void toggleLaunchAtStartup(event.target.checked)} aria-label="Запускать Dynamic Island вместе с Windows" /></div>
+                  {startupError && <p className="utility-error">{startupError}</p>}
                   <div className="settings-toggles"><label><span><Snowflake size={15} /> Сезонные эффекты</span><input type="checkbox" checked={settings.snow} onChange={e => update('snow', e.target.checked)} /></label><label><span><Sparkles size={15} /> Раскрывать при наведении</span><input type="checkbox" checked={settings.autoExpand} onChange={e => update('autoExpand', e.target.checked)} /></label></div>
                   <div className="settings-group-label settings-group-spaced">Игровой мини-HUD</div>
                   <div className="settings-row"><div className="setting-label">Показывать игровой HUD<span>компактная панель в углу</span></div><input className="hud-toggle" type="checkbox" checked={settings.gameHudEnabled} onChange={e => update('gameHudEnabled', e.target.checked)} /></div>

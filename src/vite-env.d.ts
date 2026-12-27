@@ -35,6 +35,10 @@ interface TranslationResult {
   text?: string;
   error?: string;
 }
+interface StartupStatus {
+  available: boolean;
+  enabled: boolean;
+}
 interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'downloaded' | 'error' | 'dev-mode';
   version?: string;
@@ -64,6 +68,8 @@ interface Window {
     writeSettings: (settings: IslandSettings) => Promise<boolean>;
     checkForUpdates: () => Promise<UpdateStatus>;
     getUpdateStatus: () => Promise<UpdateStatus>;
+    getLaunchAtStartup: () => Promise<StartupStatus>;
+    setLaunchAtStartup: (enabled: boolean) => Promise<StartupStatus>;
     translateText: (text: string) => Promise<TranslationResult>;
     listReminders: () => Promise<Reminder[]>;
     createReminder: (text: string, minutes: number) => Promise<Reminder[]>;
@@ -71,7 +77,7 @@ interface Window {
     snoozeReminder: (id: string) => Promise<Reminder[]>;
     installUpdate: () => void;
     setClickThrough: (enabled: boolean) => void;
-    setCapsuleBounds: (bounds: { left: number; right: number; top: number; bottom: number }) => void;
+    setCapsuleBounds: (bounds: { left: number; right: number; top: number; bottom: number; radius: number }) => void;
     setExpandedMouseInteractive: (interactive: boolean) => void;
     setTextInputFocused: (focused: boolean) => void;
     setExpanded: (expanded: boolean) => void;

@@ -15,7 +15,7 @@ internal static class Program
     private static readonly SemaphoreSlim VolumeLock = new(1, 1);
     private static readonly SemaphoreSlim OutputLock = new(1, 1);
     private static readonly string[] BrowserMediaTokens = { "arc", "brave", "browser", "chrome", "chromium", "firefox", "librewolf", "msedge", "microsoftedge", "opera", "vivaldi", "waterfox", "yandex" };
-    private static readonly string[] VideoPlatformTokens = { "youtube", "youtu.be", "netflix", "disney+", "disneyplus", "prime video", "amazon video", "hulu", "hbo", "max.com", "paramount+", "peacock", "crunchyroll", "vimeo", "dailymotion", "tubi", "plex", "twitch", "apple tv", "ivi", "okko", "kinopoisk", "rutube", "wink", "vk video" };
+    private static readonly string[] VideoPlatformTokens = { "youtube", "youtu.be", "netflix", "disney+", "disneyplus", "prime video", "amazon video", "hulu", "hbo", "max.com", "paramount+", "peacock", "crunchyroll", "vimeo", "dailymotion", "tubi", "plex", "twitch", "apple tv", "ivi", "okko", "kinopoisk", "rutube", "wink", "vk video", "vkvideo", "video.vk.com", "vk.com/video", "вк видео", "вконтакте видео" };
     private static readonly string[] VideoTitleTokens = { "official video", "music video", "video clip", "trailer", "full movie", "full film", "episode", "season ", "s01e", "s02e", "фильм", "трейлер", "эпизод", "серия", "сезон", "видеоклип", "смотреть онлайн", "полная версия" };
     private static ulong _lastIdle, _lastKernel, _lastUser;
     private static double? _cpu;
@@ -264,9 +264,7 @@ internal static class Program
             var duration = Math.Max(0, session.GetTimelineProperties().EndTime.TotalSeconds);
             if (IsVideoLikeMetadata(session.SourceAppUserModelId, properties.Title, properties.Artist, properties.AlbumTitle, duration)) return false;
             return !string.IsNullOrWhiteSpace(properties.Title)
-                && !string.IsNullOrWhiteSpace(properties.Artist)
-                && !string.IsNullOrWhiteSpace(properties.AlbumTitle)
-                && duration >= 15
+                && (duration <= 0 || duration >= 15)
                 && duration <= 45 * 60;
         }
         catch { return false; }
