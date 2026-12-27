@@ -4,6 +4,7 @@ import { execFile, spawn, ChildProcessWithoutNullStreams } from 'node:child_proc
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
+import { isPointInsideRoundedRect, type RoundedRect } from './capsuleGeometry';
 
 let island: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -43,7 +44,7 @@ let lastMediaIdentity = '';
 let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; sentAt: number } = { sentAt: 0 };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
 let latestVolumeState: Record<string, unknown> = { available: false };
-let capsuleBounds = { left: 150, right: 410, top: 0, bottom: 56, radius: 20 };
+let capsuleBounds: RoundedRect | null = null;
 let expandedPointerInside = false;
 let textInputFocusTimer: NodeJS.Timeout | null = null;
 type Reminder = { id: string; text: string; dueAt: number; state: 'scheduled' | 'due' };
@@ -236,19 +237,59 @@ function setIslandIgnoreMouseEvents(ignore: boolean) {
   mouseEventsIgnored = ignore;
 }
 
+function stopPointerPolling(ignoreMouseEvents = true) {
+  if (pointerTimer) clearInterval(pointerTimer);
+  pointerTimer = null;
+  if (ignoreMouseEvents) {
+    expandedPointerInside = false;
+    setIslandIgnoreMouseEvents(true);
+  }
+}
+
+function pollIslandPointer() {
+  if (!island || island.isDestroyed()) return;
+  if (!island.isVisible() || island.isMinimized()) {
+    stopPointerPolling(true);
+    return;
+  }
+  if (expanded && !gameHudEnabled) {
+    stopPointerPolling(false);
+    return;
+  }
+  const bounds = island.getBounds();
+  const point = screen.getCursorScreenPoint();
+  if (gameHudEnabled) {
+    const x = point.x - bounds.x;
+    const y = point.y - bounds.y;
+    const inReturnButton = x >= gameHudControlBounds.left && x <= gameHudControlBounds.right && y >= gameHudControlBounds.top && y <= gameHudControlBounds.bottom;
+    setIslandIgnoreMouseEvents(!inReturnButton);
+    return;
+  }
+  const inCollapsedPill = isPointInsideCapsule(point.x - bounds.x, point.y - bounds.y);
+  setIslandIgnoreMouseEvents(!inCollapsedPill);
+}
+
+function startPointerPolling() {
+  if (!island || island.isDestroyed() || pointerTimer || !island.isVisible() || island.isMinimized() || (expanded && !gameHudEnabled)) return;
+  pointerTimer = setInterval(pollIslandPointer, 100);
+  pollIslandPointer();
+}
+
+function resumePointerPolling() {
+  if (expanded && !gameHudEnabled) {
+    setIslandIgnoreMouseEvents(!expandedPointerInside);
+    return;
+  }
+  startPointerPolling();
+}
+
 function setExpandedMouseInteractive(interactive: boolean) {
   expandedPointerInside = interactive;
   if (expanded && !gameHudEnabled) setIslandIgnoreMouseEvents(!interactive);
 }
 
 function isPointInsideCapsule(x: number, y: number) {
-  const { left, right, top, bottom } = capsuleBounds;
-  if (x < left || x > right || y < top || y > bottom) return false;
-  const radius = Math.max(0, Math.min(capsuleBounds.radius, (right - left) / 2, (bottom - top) / 2));
-  if (radius === 0) return true;
-  const dx = Math.max(left + radius - x, 0, x - (right - radius));
-  const dy = Math.max(top + radius - y, 0, y - (bottom - radius));
-  return dx * dx + dy * dy <= radius * radius;
+  return capsuleBounds !== null && isPointInsideRoundedRect(x, y, capsuleBounds);
 }
 
 function setIslandTextInputFocused(focused: boolean) {
@@ -295,21 +336,12 @@ function createIsland() {
   mouseEventsIgnored = null;
   island.setAlwaysOnTop(true, 'screen-saver');
   island.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  if (gameHudEnabled) setIslandIgnoreMouseEvents(true);
-  pointerTimer = setInterval(() => {
-    if (!island || island.isDestroyed() || (expanded && !gameHudEnabled)) return;
-    const bounds = island.getBounds();
-    const point = screen.getCursorScreenPoint();
-    if (gameHudEnabled) {
-      const x = point.x - bounds.x;
-      const y = point.y - bounds.y;
-      const inReturnButton = x >= gameHudControlBounds.left && x <= gameHudControlBounds.right && y >= gameHudControlBounds.top && y <= gameHudControlBounds.bottom;
-      setIslandIgnoreMouseEvents(!inReturnButton);
-      return;
-    }
-    const inCollapsedPill = isPointInsideCapsule(point.x - bounds.x, point.y - bounds.y);
-    setIslandIgnoreMouseEvents(!inCollapsedPill);
-  }, 100);
+  // Start click-through immediately; never expose the window's full transparent rectangle while bounds load.
+  setIslandIgnoreMouseEvents(true);
+  island.on('show', resumePointerPolling);
+  island.on('hide', () => stopPointerPolling(true));
+  island.on('minimize', () => stopPointerPolling(true));
+  island.on('restore', resumePointerPolling);
   island.webContents.on('did-finish-load', () => {
     sendToRenderer('island:media', latestMediaState);
     sendToRenderer('island:provider-status', latestProviderStatus);
@@ -690,7 +722,9 @@ app.whenReady().then(() => {
     if (typeof value !== 'object' || value === null) return;
     const bounds = value as Record<string, unknown>;
     const numbers = ['left', 'right', 'top', 'bottom', 'radius'].map(key => Number(bounds[key]));
-    if (numbers.every(Number.isFinite) && numbers[4] >= 0) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3], radius: numbers[4] };
+    if (numbers.every(Number.isFinite) && numbers[1] > numbers[0] && numbers[3] > numbers[2] && numbers[4] >= 0) {
+      capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3], radius: numbers[4] };
+    }
   });
   ipcMain.on('island:expanded-pointer', (_event, interactive: boolean) => setExpandedMouseInteractive(interactive === true));
   ipcMain.on('island:text-input-focused', (_event, focused: boolean) => setIslandTextInputFocused(focused === true));
@@ -722,12 +756,14 @@ app.whenReady().then(() => {
       island.setFocusable(false);
       island.setBounds(gameHudBounds());
       setIslandIgnoreMouseEvents(true);
+      startPointerPolling();
       const pid = gameHudDisplay === 'metrics' ? Number(lastMetrics.foregroundPid || 0) : 0;
       if (pid) startPresentMon(pid); else stopPresentMon();
     } else {
       stopPresentMon();
       island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
       if (expanded) setIslandIgnoreMouseEvents(false);
+      startPointerPolling();
     }
   });
   ipcMain.on('island:expanded', (_event, value: boolean) => {
@@ -739,11 +775,13 @@ app.whenReady().then(() => {
       return;
     }
     if (value) {
+      stopPointerPolling(false);
       island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), 700));
       setIslandIgnoreMouseEvents(false);
       sendToRenderer('island:media', latestMediaState);
       sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
     } else {
+      startPointerPolling();
       if (textInputFocusTimer) clearTimeout(textInputFocusTimer);
       textInputFocusTimer = null;
       island.setFocusable(false);

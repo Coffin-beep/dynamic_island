@@ -4,6 +4,7 @@ import {
   Gamepad2, Languages, Minus, Monitor, Moon, MoreHorizontal, Music2, Pause, Play, Plus,
   Quote, RotateCcw, Settings2, SkipBack, SkipForward, Snowflake, Sparkles, Sun, Timer, Volume2, X,
 } from 'lucide-react';
+import { isPointInsideRoundedRect } from '../../electron/capsuleGeometry';
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
 const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true, gameHudEnabled: false, gameHudCorner: 'top-right', gameHudDisplay: 'metrics', browserSafeMode: true };
@@ -21,6 +22,15 @@ const themes: { id: Theme; label: string; icon: typeof Moon; color: string }[] =
   { id: 'terminal', label: 'Терминал', icon: Monitor, color: '#07120c' },
 ];
 
+function isPointerInsideElement(element: HTMLElement, clientX: number, clientY: number) {
+  const rect = element.getBoundingClientRect();
+  const scale = element.offsetWidth > 0 ? rect.width / element.offsetWidth : 1;
+  const radius = Math.min(Number.parseFloat(getComputedStyle(element).borderTopLeftRadius) * scale || 0, rect.width / 2, rect.height / 2);
+  return isPointInsideRoundedRect(clientX, clientY, {
+    left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, radius,
+  });
+}
+
 function App() {
   const [settings, setSettings] = useState<IslandSettings>(defaults);
   const [settingsLoaded, setSettingsLoaded] = useState(() => !window.islandBridge?.isDesktop);
@@ -29,6 +39,8 @@ function App() {
   const [panelHasBeenOpened, setPanelHasBeenOpened] = useState(false);
   const panelContentMounted = expanded || panelHasBeenOpened;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
   const [settingsTab, setSettingsTab] = useState<'appearance' | 'behavior' | 'updates'>('appearance');
   const [playing, setPlaying] = useState(false);
   const [media, setMedia] = useState<MediaState>({ available: false });
@@ -144,26 +156,37 @@ function App() {
     const bridge = window.islandBridge;
     if (!expanded || !panel || !capsule || !bridge) return;
     let lastInteractive: boolean | undefined;
+    let collapseTimer: number | undefined;
+    const cancelCollapse = () => {
+      if (collapseTimer !== undefined) window.clearTimeout(collapseTimer);
+      collapseTimer = undefined;
+    };
+    const scheduleCollapse = () => {
+      if (settingsOpenRef.current || collapseTimer !== undefined) return;
+      collapseTimer = window.setTimeout(() => {
+        collapseTimer = undefined;
+        if (!settingsOpenRef.current) setExpanded(false);
+      }, 140);
+    };
     const reportPointer = (event: MouseEvent) => {
-      const point = { x: event.clientX, y: event.clientY };
-      const inside = [panel, capsule].some(element => {
-        const rect = element.getBoundingClientRect();
-        return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
-      });
+      const inside = isPointerInsideElement(panel, event.clientX, event.clientY)
+        || isPointerInsideElement(capsule, event.clientX, event.clientY);
+      if (inside) cancelCollapse();
+      else scheduleCollapse();
       if (inside !== lastInteractive) {
         lastInteractive = inside;
         bridge.setExpandedMouseInteractive(inside);
       }
     };
     const onLeave = () => {
-      if (lastInteractive !== false) {
-        lastInteractive = false;
-        bridge.setExpandedMouseInteractive(false);
-      }
+      lastInteractive = false;
+      bridge.setExpandedMouseInteractive(false);
+      scheduleCollapse();
     };
     window.addEventListener('mousemove', reportPointer);
     document.documentElement.addEventListener('mouseleave', onLeave);
     return () => {
+      cancelCollapse();
       window.removeEventListener('mousemove', reportPointer);
       document.documentElement.removeEventListener('mouseleave', onLeave);
     };
@@ -371,10 +394,12 @@ function App() {
   return (
     <main className={`desktop-stage theme-${settings.theme} ${settings.snow ? 'seasonal' : ''} ${settings.gameHudEnabled ? 'is-game-hud' : ''}`} style={{ '--accent': settings.accent, '--radius': `${settings.radius}px`, '--font-family': settings.font } as React.CSSProperties}>
       {settings.snow && expanded && !settings.gameHudEnabled && <div className="snow-layer" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i key={i} style={{ '--flake-x': `${(i * 37) % 100}%`, '--flake-delay': `${(i % 7) * -1.3}s`, '--flake-duration': `${14 + (i % 5) * 2}s`, '--flake-size': `${3 + (i % 3)}px` } as React.CSSProperties} />)}</div>}
-      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''} ${translationOpen && activeTab === 'overview' ? 'translation-expanded' : ''}`} onMouseEnter={() => settings.autoExpand && setExpanded(true)} onMouseLeave={() => { if (!settingsOpen) setExpanded(false); }}>
+      {settings.gameHudEnabled ? <GameHud corner={settings.gameHudCorner} display={settings.gameHudDisplay} time={time} date={date} metrics={metrics} onReturn={() => update('gameHudEnabled', false)} /> : <section className={`island ${expanded ? 'island-expanded' : ''} ${settingsOpen ? 'show-settings' : ''} ${translationOpen && activeTab === 'overview' ? 'translation-expanded' : ''}`}>
         <div className="capsule-wrap">
           {settings.snow && <span className="seasonal-lights" aria-hidden="true">{Array.from({ length: 24 }, (_, index) => <i key={index} />)}</span>}
-          <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
+          <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onMouseEnter={event => {
+            if (settings.autoExpand && isPointerInsideElement(event.currentTarget, event.clientX, event.clientY)) setExpanded(true);
+          }} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
             {capsuleHasStatus && <span className="capsule-led"><span className="live-dot" /></span>}
             <span className="capsule-time">{time}</span>
             {capsuleHasStatus && <>
@@ -445,7 +470,7 @@ function App() {
               </div>}
               {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span><button className="game-hud-enable" onClick={() => update('gameHudEnabled', true)}>В угол <ArrowUpRight size={13} /></button></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
               {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">ФОКУС-СЕССИЯ</span><h2>{notice === 'Таймер завершён' ? 'Отличная работа!' : timerOn ? 'Хороший темп.' : seconds ? 'Небольшая пауза.' : 'Время для фокуса.'}</h2><p>{timerOn ? 'Оставайтесь в своём ритме — время видно и в компактной капсуле.' : seconds ? 'Таймер на паузе. Продолжите или измените длительность.' : 'Выберите время и посвятите его одному важному делу.'}</p><label className="timer-duration-field"><span>Длительность</span><div><input type="number" min="1" max="180" step="1" value={timerMinutes} disabled={timerOn} onFocus={() => window.islandBridge?.setTextInputFocused(true)} onChange={event => changeTimerMinutes(event.target.value)} onBlur={() => { window.islandBridge?.setTextInputFocused(false); normalizeTimerMinutes(); }} aria-label="Длительность таймера в минутах" /><small>мин</small></div></label></div><div className="timer-face" style={{ background: `conic-gradient(var(--accent) 0 ${timerProgress}%, rgba(255,255,255,.07) ${timerProgress}% 100%)` }}><div className="timer-face-inner"><span>{fmt(timerDisplaySeconds)}</span><small>{timerOn ? 'ОСТАЛОСЬ' : 'МИНУТЫ · СЕКУНДЫ'}</small></div></div><div className="timer-actions"><button className="timer-adjust" disabled={timerOn || timerDurationMinutes <= 1} onClick={() => adjustTimerMinutes(-1)} aria-label="Уменьшить на минуту"><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds && seconds < timerDurationMinutes * 60 ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" disabled={timerOn || timerDurationMinutes >= 180} onClick={() => adjustTimerMinutes(1)} aria-label="Увеличить на минуту"><Plus size={15} /> 1 мин</button><button className="timer-reset" onClick={() => { setTimerOn(false); setSeconds(0); setNotice(''); }} title="Сбросить таймер" aria-label="Сбросить таймер"><RotateCcw size={14} /></button></div>{notice === 'Таймер завершён' && <div className="timer-complete" role="status"><Check size={14} /> Время вышло — хорошая работа. Пора немного отдохнуть.</div>}</div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.15</span></footer>
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.17</span></footer>
             </>
           )}
           </>}
