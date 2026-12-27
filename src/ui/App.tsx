@@ -119,15 +119,23 @@ function App() {
     const capsule = document.querySelector<HTMLElement>('.capsule');
     const bridge = window.islandBridge;
     if (!capsule || !bridge) return;
+    let previousBounds = '';
     const reportBounds = () => {
       const rect = capsule.getBoundingClientRect();
-      bridge.setCapsuleBounds({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+      const scale = capsule.offsetWidth > 0 ? rect.width / capsule.offsetWidth : 1;
+      const radius = Math.min(Number.parseFloat(getComputedStyle(capsule).borderTopLeftRadius) * scale || 0, rect.width / 2, rect.height / 2);
+      const values = [rect.left, rect.right, rect.top, rect.bottom, radius];
+      const signature = values.map(value => Math.round(value * 2) / 2).join(':');
+      if (signature === previousBounds) return;
+      previousBounds = signature;
+      bridge.setCapsuleBounds({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, radius });
     };
     reportBounds();
     const observer = new ResizeObserver(reportBounds);
     observer.observe(capsule);
     window.addEventListener('resize', reportBounds);
-    return () => { observer.disconnect(); window.removeEventListener('resize', reportBounds); };
+    window.addEventListener('mousemove', reportBounds, { passive: true });
+    return () => { observer.disconnect(); window.removeEventListener('resize', reportBounds); window.removeEventListener('mousemove', reportBounds); };
   }, []);
 
   useEffect(() => {

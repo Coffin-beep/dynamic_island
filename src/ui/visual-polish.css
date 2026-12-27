@@ -8,10 +8,30 @@
 }
 
 .capsule {
+  overflow: hidden;
   border-color: rgba(216, 229, 218, .16);
   background: linear-gradient(180deg, rgba(25, 31, 30, .98), rgba(9, 13, 14, .98));
   box-shadow: 0 9px 28px rgba(0, 0, 0, .32), inset 0 1px rgba(255, 255, 255, .07);
+  transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
 }
+.capsule::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 1px;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 19%, transparent), transparent 72%);
+  opacity: 0;
+  transform: scale(.94);
+  pointer-events: none;
+  transition: opacity .18s ease, transform .22s cubic-bezier(.18, .85, .28, 1.16);
+}
+.capsule:hover {
+  transform: none;
+  border-color: color-mix(in srgb, var(--accent) 42%, rgba(216, 229, 218, .16));
+  box-shadow: 0 9px 30px rgba(0, 0, 0, .34), 0 0 16px color-mix(in srgb, var(--accent) 18%, transparent), inset 0 1px rgba(255, 255, 255, .1);
+}
+.capsule:hover::before { opacity: 1; transform: scale(1); }
 .capsule-clock-only {
   background: linear-gradient(180deg, rgba(26, 32, 30, .98), rgba(9, 13, 14, .98));
 }
@@ -280,11 +300,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .capsule, .capsule::before,
   .expanded-panel, .tabs > button:not(.icon-button), .media-card, .quick-card, .metric-card,
   .player-controls > button, .theme-option, .overview-quote, .timer-start, .timer-adjust, .timer-face {
     transition: none !important;
   }
   .media-card:hover, .quick-card:hover, .metric-card:hover, .player-controls > button:hover,
   .theme-option:hover, .timer-adjust:hover { transform: none; }
+  .capsule:hover::before { opacity: 0; transform: none; }
   .timer-complete { animation: none; }
 }

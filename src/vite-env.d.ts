@@ -77,7 +77,7 @@ interface Window {
     snoozeReminder: (id: string) => Promise<Reminder[]>;
     installUpdate: () => void;
     setClickThrough: (enabled: boolean) => void;
-    setCapsuleBounds: (bounds: { left: number; right: number; top: number; bottom: number }) => void;
+    setCapsuleBounds: (bounds: { left: number; right: number; top: number; bottom: number; radius: number }) => void;
     setExpandedMouseInteractive: (interactive: boolean) => void;
     setTextInputFocused: (focused: boolean) => void;
     setExpanded: (expanded: boolean) => void;

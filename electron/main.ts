@@ -43,7 +43,7 @@ let lastMediaIdentity = '';
 let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; sentAt: number } = { sentAt: 0 };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
 let latestVolumeState: Record<string, unknown> = { available: false };
-let capsuleBounds = { left: 150, right: 410, top: 0, bottom: 56 };
+let capsuleBounds = { left: 150, right: 410, top: 0, bottom: 56, radius: 20 };
 let expandedPointerInside = false;
 let textInputFocusTimer: NodeJS.Timeout | null = null;
 type Reminder = { id: string; text: string; dueAt: number; state: 'scheduled' | 'due' };
@@ -241,6 +241,16 @@ function setExpandedMouseInteractive(interactive: boolean) {
   if (expanded && !gameHudEnabled) setIslandIgnoreMouseEvents(!interactive);
 }
 
+function isPointInsideCapsule(x: number, y: number) {
+  const { left, right, top, bottom } = capsuleBounds;
+  if (x < left || x > right || y < top || y > bottom) return false;
+  const radius = Math.max(0, Math.min(capsuleBounds.radius, (right - left) / 2, (bottom - top) / 2));
+  if (radius === 0) return true;
+  const dx = Math.max(left + radius - x, 0, x - (right - radius));
+  const dy = Math.max(top + radius - y, 0, y - (bottom - radius));
+  return dx * dx + dy * dy <= radius * radius;
+}
+
 function setIslandTextInputFocused(focused: boolean) {
   if (textInputFocusTimer) clearTimeout(textInputFocusTimer);
   textInputFocusTimer = null;
@@ -297,9 +307,9 @@ function createIsland() {
       setIslandIgnoreMouseEvents(!inReturnButton);
       return;
     }
-    const inCollapsedPill = point.x >= bounds.x + capsuleBounds.left && point.x <= bounds.x + capsuleBounds.right && point.y >= bounds.y + capsuleBounds.top && point.y <= bounds.y + capsuleBounds.bottom;
+    const inCollapsedPill = isPointInsideCapsule(point.x - bounds.x, point.y - bounds.y);
     setIslandIgnoreMouseEvents(!inCollapsedPill);
-  }, 250);
+  }, 100);
   island.webContents.on('did-finish-load', () => {
     sendToRenderer('island:media', latestMediaState);
     sendToRenderer('island:provider-status', latestProviderStatus);
@@ -679,8 +689,8 @@ app.whenReady().then(() => {
   ipcMain.on('island:capsule-bounds', (_event, value: unknown) => {
     if (typeof value !== 'object' || value === null) return;
     const bounds = value as Record<string, unknown>;
-    const numbers = ['left', 'right', 'top', 'bottom'].map(key => Number(bounds[key]));
-    if (numbers.every(Number.isFinite)) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3] };
+    const numbers = ['left', 'right', 'top', 'bottom', 'radius'].map(key => Number(bounds[key]));
+    if (numbers.every(Number.isFinite) && numbers[4] >= 0) capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3], radius: numbers[4] };
   });
   ipcMain.on('island:expanded-pointer', (_event, interactive: boolean) => setExpandedMouseInteractive(interactive === true));
   ipcMain.on('island:text-input-focused', (_event, focused: boolean) => setIslandTextInputFocused(focused === true));
