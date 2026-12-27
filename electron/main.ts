@@ -630,6 +630,19 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('updates:status', () => latestUpdateStatus);
+  ipcMain.handle('app:startup-status', () => {
+    const available = process.platform === 'win32' && app.isPackaged;
+    try { return { available, enabled: available && app.getLoginItemSettings().openAtLogin }; }
+    catch { return { available, enabled: false }; }
+  });
+  ipcMain.handle('app:startup-set', (_event, rawEnabled: unknown) => {
+    if (typeof rawEnabled !== 'boolean') throw new Error('Некорректное значение автозапуска.');
+    if (process.platform !== 'win32' || !app.isPackaged) throw new Error('Автозапуск доступен в установленной версии для Windows.');
+    app.setLoginItemSettings({ openAtLogin: rawEnabled, path: process.execPath });
+    const enabled = app.getLoginItemSettings().openAtLogin;
+    if (enabled !== rawEnabled) throw new Error('Windows не подтвердила изменение автозапуска.');
+    return { available: true, enabled };
+  });
   ipcMain.handle('translate:text', (_event, text: unknown) => translateText(text));
   ipcMain.handle('reminders:list', () => reminders);
   ipcMain.handle('reminders:create', (_event, rawText: unknown, rawMinutes: unknown) => {

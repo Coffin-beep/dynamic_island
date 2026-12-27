@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('islandBridge', {
   writeSettings: (settings: unknown) => ipcRenderer.invoke('settings:write', settings),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   getUpdateStatus: () => ipcRenderer.invoke('updates:status'),
+  getLaunchAtStartup: () => ipcRenderer.invoke('app:startup-status'),
+  setLaunchAtStartup: (enabled: boolean) => ipcRenderer.invoke('app:startup-set', enabled),
   translateText: (text: string) => ipcRenderer.invoke('translate:text', text),
   listReminders: () => ipcRenderer.invoke('reminders:list'),
   createReminder: (text: string, minutes: number) => ipcRenderer.invoke('reminders:create', text, minutes),
