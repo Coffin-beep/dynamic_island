@@ -808,6 +808,7 @@ app.whenReady().then(() => {
     const numbers = ['left', 'right', 'top', 'bottom', 'radius'].map(key => Number(bounds[key]));
     if (numbers.every(Number.isFinite) && numbers[1] > numbers[0] && numbers[3] > numbers[2] && numbers[4] >= 0) {
       capsuleBounds = { left: numbers[0], right: numbers[1], top: numbers[2], bottom: numbers[3], radius: numbers[4] };
+      if (!expanded && !gameHudEnabled) pollIslandPointer();
     }
   });
   ipcMain.on('island:expanded-pointer', (_event, interactive: boolean) => setExpandedMouseInteractive(interactive === true));
