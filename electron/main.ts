@@ -397,10 +397,33 @@ function createIsland() {
   // Start click-through immediately; never expose the window's full transparent rectangle while bounds load.
   setIslandIgnoreMouseEvents(true);
   island.on('show', resumePointerPolling);
+  island.on('focus', resumePointerPolling);
   island.on('hide', () => stopPointerPolling(true));
   island.on('minimize', () => stopPointerPolling(true));
   island.on('restore', resumePointerPolling);
   island.webContents.on('did-finish-load', () => {
+    if (!island || island.isDestroyed()) return;
+    // A renderer restart (including the launch after an updater restart) loses its
+    // pointer-capture state. Reset click-through and drag state before accepting input.
+    if (pointerTimer) clearInterval(pointerTimer);
+    pointerTimer = null;
+    if (islandDragTimer) clearInterval(islandDragTimer);
+    islandDragTimer = null;
+    if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
+    shrinkWindowTimer = null;
+    islandDragging = false;
+    dragStartBounds = null;
+    dragStartPointer = null;
+    expandedPointerInside = false;
+    capsuleBounds = null;
+    if (!gameHudEnabled) {
+      expanded = false;
+      island.setFocusable(false);
+      island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), 64));
+    }
+    mouseEventsIgnored = null;
+    setIslandIgnoreMouseEvents(true);
+    startPointerPolling();
     sendToRenderer('island:media', latestMediaState);
     sendToRenderer('island:provider-status', latestProviderStatus);
     sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
