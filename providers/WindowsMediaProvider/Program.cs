@@ -134,7 +134,7 @@ internal static class Program
                     if (!double.IsFinite(maxPosition) || maxPosition <= minPosition) maxPosition = timeline.EndTime.TotalSeconds;
                     if (!double.IsFinite(maxPosition) || maxPosition <= minPosition) return;
                     var targetPosition = Math.Clamp(requestedPosition, minPosition, maxPosition);
-                    if (await session.TryChangePlaybackPositionAsync((ulong)TimeSpan.FromSeconds(targetPosition).Ticks))
+                    if (await session.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(targetPosition).Ticks))
                     {
                         await UpdateMedia(manager);
                         var updatedTimeline = session.GetTimelineProperties();
