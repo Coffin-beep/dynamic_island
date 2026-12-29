@@ -1,0 +1,3 @@
+.capsule { cursor: grab; }
+body.island-dragging,
+body.island-dragging * { cursor: grabbing !important; user-select: none !important; }

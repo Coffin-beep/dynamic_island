@@ -8,5 +8,6 @@ import './ui/game-hud.css';
 import './ui/settings.css';
 import './ui/seasonal.css';
 import './ui/visual-polish.css';
+import './ui/drag.css';
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

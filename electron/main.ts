@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { isPointInsideRoundedRect, type RoundedRect } from './capsuleGeometry';
+import { calculateIslandDragPosition } from './islandPosition';
 
 let island: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -27,7 +28,10 @@ let gameHudDisplay: GameHudDisplay = 'metrics';
 let gameHudControlBounds = { left: 1, top: 1, right: 0, bottom: 0 };
 let browserSafeMode = true;
 let browserForeground = false;
+let islandOffsetX = 0;
 let islandOffsetY = 0;
+let islandDragging = false;
+let dragStartBounds: Electron.Rectangle | null = null;
 let islandMoveTimer: NodeJS.Timeout | null = null;
 let presentMonPid = 0;
 let presentMonHeader: string[] | null = null;
@@ -53,7 +57,12 @@ const reminderTimers = new Map<string, NodeJS.Timeout>();
 const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const remindersPath = () => path.join(app.getPath('userData'), 'reminders.json');
-const clampOffset = (value: unknown) => Math.max(-12, Math.min(56, Number.isFinite(Number(value)) ? Number(value) : 0));
+const clampOffset = (value: unknown) => Math.max(-10_000, Math.min(10_000, Number.isFinite(Number(value)) ? Number(value) : 0));
+const clampOffsetX = clampOffset;
+function readSavedOffsetX() {
+  try { return clampOffsetX(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).offsetX); }
+  catch { return 0; }
+}
 function readSavedOffsetY() {
   try { return clampOffset(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).offsetY); }
   catch { return 0; }
@@ -74,13 +83,12 @@ function readSavedGameHud() {
 
 function standardIslandBounds(display = screen.getPrimaryDisplay(), height = 64) {
   const width = 560;
+  const area = display.workArea;
+  const centeredX = Math.round(area.x + (area.width - width) / 2);
   const browserOffset = browserSafeMode && browserForeground ? 64 : 16;
-  return {
-    x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
-    y: display.workArea.y + browserOffset + islandOffsetY,
-    width,
-    height,
-  };
+  const x = Math.max(area.x, Math.min(area.x + area.width - width, centeredX + islandOffsetX));
+  const y = Math.max(area.y, Math.min(area.y + area.height - height, area.y + browserOffset + islandOffsetY));
+  return { x, y, width, height };
 }
 
 function animateIslandBounds(target: Electron.Rectangle, duration = 260) {
@@ -110,8 +118,41 @@ function animateIslandBounds(target: Electron.Rectangle, duration = 260) {
 }
 
 function repositionStandardIsland() {
-  if (!island || island.isDestroyed() || gameHudEnabled) return;
+  if (!island || island.isDestroyed() || gameHudEnabled || islandDragging) return;
   animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
+}
+
+function beginIslandDrag() {
+  if (!island || island.isDestroyed() || gameHudEnabled || islandDragging) return;
+  islandDragging = true;
+  dragStartBounds = island.getBounds();
+  if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
+  shrinkWindowTimer = null;
+  stopPointerPolling(false);
+  setIslandIgnoreMouseEvents(false);
+}
+
+function moveIslandDrag(deltaX: number, deltaY: number) {
+  if (!island || island.isDestroyed() || !islandDragging || !dragStartBounds) return;
+  const display = screen.getPrimaryDisplay();
+  const area = display.workArea;
+  const centeredX = Math.round(area.x + (area.width - dragStartBounds.width) / 2);
+  const browserOffset = browserSafeMode && browserForeground ? 64 : 16;
+  const homeY = area.y + browserOffset;
+  const position = calculateIslandDragPosition(dragStartBounds, deltaX, deltaY, area, homeY);
+  island.setPosition(position.x, position.y);
+
+  islandOffsetX = clampOffsetX(position.x - centeredX);
+  islandOffsetY = clampOffset(position.y - homeY);
+}
+
+function endIslandDrag() {
+  if (!islandDragging) return;
+  islandDragging = false;
+  dragStartBounds = null;
+  sendToRenderer('island:position-changed', { offsetX: islandOffsetX, offsetY: islandOffsetY });
+  if (expanded && !gameHudEnabled) setIslandIgnoreMouseEvents(false);
+  else startPointerPolling();
 }
 
 function gameHudBounds(corner = gameHudCorner, display = screen.getPrimaryDisplay()) {
@@ -143,9 +184,9 @@ function flushPendingSettings() {
 function queueSettingsWrite(settings: unknown) {
   if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) throw new Error('Invalid settings payload');
   const value = settings as Record<string, unknown>;
-  const types: Record<string, string> = { theme: 'string', accent: 'string', radius: 'number', offsetY: 'number', font: 'string', snow: 'boolean', autoExpand: 'boolean', gameHudEnabled: 'boolean', gameHudCorner: 'string', gameHudDisplay: 'string', browserSafeMode: 'boolean' };
+  const types: Record<string, string> = { theme: 'string', accent: 'string', radius: 'number', offsetX: 'number', offsetY: 'number', font: 'string', snow: 'boolean', autoExpand: 'boolean', gameHudEnabled: 'boolean', gameHudCorner: 'string', gameHudDisplay: 'string', browserSafeMode: 'boolean' };
   if (Object.keys(value).some(key => !(key in types)) || Object.entries(types).some(([key, type]) => typeof value[key] !== type)) throw new Error('Invalid settings schema');
-  if (!['midnight', 'light', 'glass', 'neon', 'terminal'].includes(String(value.theme)) || !/^#[0-9a-f]{6}$/i.test(String(value.accent)) || !Number.isFinite(Number(value.radius)) || Number(value.radius) < 8 || Number(value.radius) > 22 || !Number.isFinite(Number(value.offsetY)) || Number(value.offsetY) < -12 || Number(value.offsetY) > 56 || String(value.font).length > 120 || !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(String(value.gameHudCorner)) || !['metrics', 'clock'].includes(String(value.gameHudDisplay))) throw new Error('Invalid settings value');
+  if (!['midnight', 'light', 'glass', 'neon', 'terminal'].includes(String(value.theme)) || !/^#[0-9a-f]{6}$/i.test(String(value.accent)) || !Number.isFinite(Number(value.radius)) || Number(value.radius) < 8 || Number(value.radius) > 22 || !Number.isFinite(Number(value.offsetX)) || Number(value.offsetX) < -10_000 || Number(value.offsetX) > 10_000 || !Number.isFinite(Number(value.offsetY)) || Number(value.offsetY) < -10_000 || Number(value.offsetY) > 10_000 || String(value.font).length > 120 || !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(String(value.gameHudCorner)) || !['metrics', 'clock'].includes(String(value.gameHudDisplay))) throw new Error('Invalid settings value');
   const serialized = JSON.stringify(settings);
   if (serialized.length > 64 * 1024) throw new Error('Settings payload is too large');
   pendingSettingsWrite = JSON.stringify(JSON.parse(serialized), null, 2);
@@ -248,6 +289,7 @@ function stopPointerPolling(ignoreMouseEvents = true) {
 
 function pollIslandPointer() {
   if (!island || island.isDestroyed()) return;
+  if (islandDragging) { setIslandIgnoreMouseEvents(false); return; }
   if (!island.isVisible() || island.isMinimized()) {
     stopPointerPolling(true);
     return;
@@ -270,7 +312,7 @@ function pollIslandPointer() {
 }
 
 function startPointerPolling() {
-  if (!island || island.isDestroyed() || pointerTimer || !island.isVisible() || island.isMinimized() || (expanded && !gameHudEnabled)) return;
+  if (!island || island.isDestroyed() || islandDragging || pointerTimer || !island.isVisible() || island.isMinimized() || (expanded && !gameHudEnabled)) return;
   pointerTimer = setInterval(pollIslandPointer, 100);
   pollIslandPointer();
 }
@@ -313,6 +355,7 @@ function createIsland() {
   gameHudCorner = savedHud.corner;
   gameHudDisplay = savedHud.display;
   browserSafeMode = savedHud.browserSafeMode;
+  islandOffsetX = readSavedOffsetX();
   islandOffsetY = readSavedOffsetY();
   const display = screen.getPrimaryDisplay();
   const bounds = gameHudEnabled ? gameHudBounds() : standardIslandBounds(display);
@@ -791,11 +834,23 @@ app.whenReady().then(() => {
       }, 520);
     }
   });
+  ipcMain.on('island:offset-x', (_event, value: number) => {
+    islandOffsetX = clampOffsetX(value);
+    if (gameHudEnabled) return;
+    if (island && !island.isDestroyed()) animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), island.getBounds().height));
+  });
   ipcMain.on('island:offset-y', (_event, value: number) => {
     islandOffsetY = clampOffset(value);
     if (gameHudEnabled) return;
     if (island && !island.isDestroyed()) animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), island.getBounds().height));
   });
+  ipcMain.on('island:drag-start', () => beginIslandDrag());
+  ipcMain.on('island:drag-move', (_event, rawDeltaX: unknown, rawDeltaY: unknown) => {
+    const deltaX = Number(rawDeltaX);
+    const deltaY = Number(rawDeltaY);
+    if (Number.isFinite(deltaX) && Number.isFinite(deltaY) && Math.abs(deltaX) <= 10_000 && Math.abs(deltaY) <= 10_000) moveIslandDrag(deltaX, deltaY);
+  });
+  ipcMain.on('island:drag-end', () => endIslandDrag());
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
   ipcMain.on('island:set-volume', (_event, rawValue: unknown) => {
     const value = Number(rawValue);

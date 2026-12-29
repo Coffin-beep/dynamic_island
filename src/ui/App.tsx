@@ -7,7 +7,7 @@ import {
 import { isPointInsideRoundedRect } from '../../electron/capsuleGeometry';
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
-const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true, gameHudEnabled: false, gameHudCorner: 'top-right', gameHudDisplay: 'metrics', browserSafeMode: true };
+const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetX: 0, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true, gameHudEnabled: false, gameHudCorner: 'top-right', gameHudDisplay: 'metrics', browserSafeMode: true };
 const quotes = [
   'Маленький шаг — тоже движение.',
   'Пауза — часть хорошего ритма.',
@@ -35,6 +35,9 @@ function App() {
   const [settings, setSettings] = useState<IslandSettings>(defaults);
   const [settingsLoaded, setSettingsLoaded] = useState(() => !window.islandBridge?.isDesktop);
   const settingsRef = useRef(settings);
+  const capsuleDragRef = useRef<{ pointerId: number; startX: number; startY: number; moved: boolean } | null>(null);
+  const suppressCapsuleClickRef = useRef(false);
+  const hoverExpandTimerRef = useRef<number | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
   const [panelHasBeenOpened, setPanelHasBeenOpened] = useState(false);
   const panelContentMounted = expanded || panelHasBeenOpened;
@@ -192,7 +195,12 @@ function App() {
     };
   }, [expanded, settings.gameHudEnabled]);
 
-  useEffect(() => () => { if (volumeCommandTimer.current !== undefined) window.clearTimeout(volumeCommandTimer.current); }, []);
+  useEffect(() => () => {
+    if (volumeCommandTimer.current !== undefined) window.clearTimeout(volumeCommandTimer.current);
+    if (hoverExpandTimerRef.current !== undefined) window.clearTimeout(hoverExpandTimerRef.current);
+    if (capsuleDragRef.current) window.islandBridge?.endIslandDrag();
+    document.body.classList.remove('island-dragging');
+  }, []);
 
   useEffect(() => {
     if (!timerOn) return;
@@ -221,6 +229,7 @@ function App() {
     const timeout = window.setTimeout(() => setPanelHasBeenOpened(false), 520);
     return () => window.clearTimeout(timeout);
   }, [expanded, panelHasBeenOpened]);
+  useEffect(() => { if (settingsLoaded) window.islandBridge?.setOffsetX(settings.offsetX); }, [settings.offsetX, settingsLoaded]);
   useEffect(() => { if (settingsLoaded) window.islandBridge?.setOffsetY(settings.offsetY); }, [settings.offsetY, settingsLoaded]);
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -273,6 +282,10 @@ function App() {
     setSettings(next);
     window.islandBridge?.writeSettings(next);
   };
+  useEffect(() => {
+    const unsubscribe = window.islandBridge?.onIslandPosition(position => persist({ ...settingsRef.current, ...position }));
+    return () => unsubscribe?.();
+  }, []);
   const disableGameHud = () => {
     const current = settingsRef.current;
     if (!current.gameHudEnabled) return;
@@ -321,6 +334,35 @@ function App() {
     if (next) setReminders(next);
   };
   const update = (key: keyof IslandSettings, value: string | number | boolean) => persist({ ...settings, [key]: value });
+  const beginCapsuleDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || event.pointerType !== 'mouse' || settings.gameHudEnabled) return;
+    if (hoverExpandTimerRef.current !== undefined) window.clearTimeout(hoverExpandTimerRef.current);
+    hoverExpandTimerRef.current = undefined;
+    capsuleDragRef.current = { pointerId: event.pointerId, startX: event.screenX, startY: event.screenY, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    window.islandBridge?.beginIslandDrag();
+  };
+  const moveCapsuleDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = capsuleDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaX = event.screenX - drag.startX;
+    const deltaY = event.screenY - drag.startY;
+    if (!drag.moved && Math.hypot(deltaX, deltaY) < 5) return;
+    drag.moved = true;
+    document.body.classList.add('island-dragging');
+    window.islandBridge?.moveIslandDrag(deltaX, deltaY);
+  };
+  const finishCapsuleDrag = (event: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
+    const drag = capsuleDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    capsuleDragRef.current = null;
+    document.body.classList.remove('island-dragging');
+    if (drag.moved && !cancelled) {
+      suppressCapsuleClickRef.current = true;
+      window.setTimeout(() => { suppressCapsuleClickRef.current = false; }, 0);
+    }
+    window.islandBridge?.endIslandDrag();
+  };
   const fmt = (n: number) => `${String(Math.floor(Math.max(0, n) / 60)).padStart(2, '0')}:${String(Math.floor(Math.max(0, n) % 60)).padStart(2, '0')}`;
   const activePlaying = media.available ? Boolean(media.isPlaying) : playing;
   const timerVisible = timerOn || seconds > 0;
@@ -401,8 +443,17 @@ function App() {
             <span className="seasonal-rain">{Array.from({ length: 18 }, (_, index) => <i key={`drop-${index}`} style={{ '--rain-x': `${2 + index * 5.6}%`, '--rain-length': `${16 + (index % 5) * 5}px`, '--rain-delay': `${(index % 7) * -0.27}s` } as React.CSSProperties}><b /><b /><b /></i>)}</span>
           </span>}
           <button className={`capsule ${capsuleHasStatus ? '' : 'capsule-clock-only'}`} onMouseEnter={event => {
-            if (settings.autoExpand && isPointerInsideElement(event.currentTarget, event.clientX, event.clientY)) setExpanded(true);
-          }} onClick={() => setExpanded(v => !v)} aria-label={capsuleHasStatus ? 'Раскрыть Dynamic Island' : `Время ${time}; раскрыть Dynamic Island`}>
+            if (settings.autoExpand && isPointerInsideElement(event.currentTarget, event.clientX, event.clientY)) {
+              if (hoverExpandTimerRef.current !== undefined) window.clearTimeout(hoverExpandTimerRef.current);
+              hoverExpandTimerRef.current = window.setTimeout(() => setExpanded(true), 240);
+            }
+          }} onMouseLeave={() => {
+            if (hoverExpandTimerRef.current !== undefined) window.clearTimeout(hoverExpandTimerRef.current);
+            hoverExpandTimerRef.current = undefined;
+          }} onPointerDown={beginCapsuleDrag} onPointerMove={moveCapsuleDrag} onPointerUp={event => finishCapsuleDrag(event)} onPointerCancel={event => finishCapsuleDrag(event, true)} onClick={event => {
+            if (suppressCapsuleClickRef.current) { suppressCapsuleClickRef.current = false; event.preventDefault(); return; }
+            setExpanded(value => !value);
+          }} aria-label={capsuleHasStatus ? 'Раскрыть или перетащить Dynamic Island' : `Время ${time}; раскрыть или перетащить Dynamic Island`} title="Перетащите остров мышью; рядом с центром он выровняется автоматически">
             {capsuleHasStatus && <span className="capsule-led"><span className="live-dot" /></span>}
             <span className="capsule-time">{time}</span>
             {capsuleHasStatus && <>
@@ -437,7 +488,8 @@ function App() {
                 </>}
                 {settingsTab === 'behavior' && <>
                   <div className="settings-group-label">Обычный остров</div>
-                  <div className="settings-row slider-row"><div className="setting-label">Положение<span>отступ от верхнего края</span></div><div className="slider-wrap"><input aria-label="Положение острова" type="range" min="-12" max="56" value={settings.offsetY} onChange={e => update('offsetY', Number(e.target.value))} /><span>{settings.offsetY > 0 ? `+${settings.offsetY}` : settings.offsetY}px</span></div></div>
+                  <div className="settings-row"><div className="setting-label">Горизонтальное положение<span>перетащите капсулу мышью — рядом с центром она притянется к нему</span></div><button className="text-button" onClick={() => update('offsetX', 0)} disabled={settings.offsetX === 0}>По центру</button></div>
+                  <div className="settings-row slider-row"><div className="setting-label">Положение по вертикали<span>можно также перетащить остров вверх или вниз</span></div><div className="slider-wrap"><input aria-label="Положение острова по вертикали" type="range" min={-Math.round(window.screen.availHeight)} max={Math.round(window.screen.availHeight)} value={settings.offsetY} onChange={e => update('offsetY', Number(e.target.value))} /><span>{settings.offsetY > 0 ? `+${settings.offsetY}` : settings.offsetY}px</span></div></div>
                   <div className="settings-row"><div className="setting-label">Браузерный режим<span>сдвигать ниже панели вкладок</span></div><input className="hud-toggle" type="checkbox" checked={settings.browserSafeMode} onChange={e => update('browserSafeMode', e.target.checked)} /></div>
                   <div className="settings-row"><div className="setting-label">Запуск с Windows<span>{startupBusy ? 'Сохраняем настройку…' : startupStatus.available ? 'Открывать остров при входе в систему' : 'Доступно в установленной версии Windows'}</span></div><input className="hud-toggle" type="checkbox" checked={startupStatus.enabled} disabled={!startupStatus.available || startupBusy} onChange={event => void toggleLaunchAtStartup(event.target.checked)} aria-label="Запускать Dynamic Island вместе с Windows" /></div>
                   {startupError && <p className="utility-error">{startupError}</p>}
@@ -473,7 +525,7 @@ function App() {
               </div>}
               {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span><button className="game-hud-enable" onClick={() => update('gameHudEnabled', true)}>В угол <ArrowUpRight size={13} /></button></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
               {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">ФОКУС-СЕССИЯ</span><h2>{notice === 'Таймер завершён' ? 'Отличная работа!' : timerOn ? 'Хороший темп.' : seconds ? 'Небольшая пауза.' : 'Время для фокуса.'}</h2><p>{timerOn ? 'Оставайтесь в своём ритме — время видно и в компактной капсуле.' : seconds ? 'Таймер на паузе. Продолжите или измените длительность.' : 'Выберите время и посвятите его одному важному делу.'}</p><label className="timer-duration-field"><span>Длительность</span><div><input type="number" min="1" max="180" step="1" value={timerMinutes} disabled={timerOn} onFocus={() => window.islandBridge?.setTextInputFocused(true)} onChange={event => changeTimerMinutes(event.target.value)} onBlur={() => { window.islandBridge?.setTextInputFocused(false); normalizeTimerMinutes(); }} aria-label="Длительность таймера в минутах" /><small>мин</small></div></label></div><div className="timer-face" style={{ background: `conic-gradient(var(--accent) 0 ${timerProgress}%, rgba(255,255,255,.07) ${timerProgress}% 100%)` }}><div className="timer-face-inner"><span>{fmt(timerDisplaySeconds)}</span><small>{timerOn ? 'ОСТАЛОСЬ' : 'МИНУТЫ · СЕКУНДЫ'}</small></div></div><div className="timer-actions"><button className="timer-adjust" disabled={timerOn || timerDurationMinutes <= 1} onClick={() => adjustTimerMinutes(-1)} aria-label="Уменьшить на минуту"><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds && seconds < timerDurationMinutes * 60 ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" disabled={timerOn || timerDurationMinutes >= 180} onClick={() => adjustTimerMinutes(1)} aria-label="Увеличить на минуту"><Plus size={15} /> 1 мин</button><button className="timer-reset" onClick={() => { setTimerOn(false); setSeconds(0); setNotice(''); }} title="Сбросить таймер" aria-label="Сбросить таймер"><RotateCcw size={14} /></button></div>{notice === 'Таймер завершён' && <div className="timer-complete" role="status"><Check size={14} /> Время вышло — хорошая работа. Пора немного отдохнуть.</div>}</div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.19</span></footer>
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.20</span></footer>
             </>
           )}
           </>}
