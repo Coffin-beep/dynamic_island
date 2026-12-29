@@ -9,6 +9,7 @@ interface MediaState {
   isPlaying?: boolean;
   position?: number;
   duration?: number;
+  canSeek?: boolean;
 }
 interface SystemMetrics {
   cpu: number | null;
@@ -92,6 +93,7 @@ interface Window {
     setGameHudControlBounds: (bounds: { left: number; top: number; right: number; bottom: number }) => void;
     setBrowserSafeMode: (enabled: boolean) => void;
     mediaCommand: (action: 'playPause' | 'next' | 'previous') => void;
+    seekMedia: (position: number) => void;
     setVolume: (value: number) => void;
     onTranslateHotkey: (callback: (payload: { text?: string; error?: string }) => void) => () => void;
     onToggleExpanded: (callback: () => void) => () => void;
@@ -99,7 +101,7 @@ interface Window {
     onReminders: (callback: (payload: Reminder[]) => void) => () => void;
     onOpenReminders: (callback: () => void) => () => void;
     onMedia: (callback: (payload: MediaState) => void) => () => void;
-    onMediaTimeline: (callback: (payload: Partial<MediaState>) => void) => () => void;
+    onMediaTimeline: (callback: (payload: Partial<MediaState> & { seekCompleted?: boolean }) => void) => () => void;
     onVolume: (callback: (payload: { value?: number; available?: boolean; message?: string }) => void) => () => void;
     onMetrics: (callback: (payload: SystemMetrics) => void) => () => void;
     onProviderStatus: (callback: (payload: ProviderStatus) => void) => () => void;
