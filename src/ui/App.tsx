@@ -5,6 +5,7 @@ import {
   Quote, RotateCcw, Settings2, SkipBack, SkipForward, Snowflake, Sparkles, Sun, Timer, Volume2, X,
 } from 'lucide-react';
 import { isPointInsideRoundedRect } from '../../electron/capsuleGeometry';
+import { estimateMediaPosition } from './mediaTimeline';
 
 type Theme = 'midnight' | 'light' | 'glass' | 'neon' | 'terminal';
 const defaults: IslandSettings = { theme: 'midnight', accent: '#a7f36a', radius: 15, offsetX: 0, offsetY: 0, font: 'Segoe UI Variable, Segoe UI, sans-serif', snow: false, autoExpand: true, gameHudEnabled: false, gameHudCorner: 'top-right', gameHudDisplay: 'metrics', browserSafeMode: true };
@@ -47,6 +48,8 @@ function App() {
   const [settingsTab, setSettingsTab] = useState<'appearance' | 'behavior' | 'updates'>('appearance');
   const [playing, setPlaying] = useState(false);
   const [media, setMedia] = useState<MediaState>({ available: false });
+  const mediaPositionUpdatedAtRef = useRef(Date.now());
+  const [playbackClock, setPlaybackClock] = useState(Date.now());
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
   const seekPreviewTimeoutRef = useRef<number | undefined>(undefined);
   const [metrics, setMetrics] = useState<SystemMetrics>({ cpu: null, gpu: null, ram: null, ping: null, fps: null, fpsAvailable: false });
@@ -124,13 +127,20 @@ function App() {
       clockId = window.setInterval(() => setClock(new Date()), 60_000);
     }, 60_000 - (Date.now() % 60_000));
     const unsubscribers = bridge ? [
-      bridge.onMedia(payload => { if (seekPreviewTimeoutRef.current !== undefined) window.clearTimeout(seekPreviewTimeoutRef.current); seekPreviewTimeoutRef.current = undefined; setSeekPreview(null); setMedia(current => ({ ...payload, artwork: payload.artwork === undefined ? (payload.available ? current.artwork : undefined) : payload.artwork })); }), bridge.onMediaTimeline(timeline => { if (timeline.seekCompleted) { if (seekPreviewTimeoutRef.current !== undefined) window.clearTimeout(seekPreviewTimeoutRef.current); seekPreviewTimeoutRef.current = undefined; setSeekPreview(null); } setMedia(current => current.available ? { ...current, ...timeline } : current); }), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(current => metricsEqual(current, payload) ? current : payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(receiveReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
+      bridge.onMedia(payload => { if (typeof payload.position === 'number' && Number.isFinite(payload.position)) mediaPositionUpdatedAtRef.current = Date.now(); if (seekPreviewTimeoutRef.current !== undefined) window.clearTimeout(seekPreviewTimeoutRef.current); seekPreviewTimeoutRef.current = undefined; setSeekPreview(null); setMedia(current => ({ ...payload, artwork: payload.artwork === undefined ? (payload.available ? current.artwork : undefined) : payload.artwork })); }), bridge.onMediaTimeline(timeline => { if (typeof timeline.position === 'number' && Number.isFinite(timeline.position)) mediaPositionUpdatedAtRef.current = Date.now(); if (timeline.seekCompleted) { if (seekPreviewTimeoutRef.current !== undefined) window.clearTimeout(seekPreviewTimeoutRef.current); seekPreviewTimeoutRef.current = undefined; setSeekPreview(null); } setMedia(current => current.available ? { ...current, ...timeline } : current); }), bridge.onMetrics(payload => { if (!settingsRef.current.gameHudEnabled || settingsRef.current.gameHudDisplay === 'metrics') setMetrics(current => metricsEqual(current, payload) ? current : payload); }), bridge.onProviderStatus(setProviderStatus), bridge.onUpdateStatus(setUpdateStatus), bridge.onReminders(receiveReminders), bridge.onVolume(payload => { setVolumeAvailable(Boolean(payload.available)); setVolumeError(payload.message || ''); if (typeof payload.value === 'number' && Number.isFinite(payload.value)) setVolume(Math.round(payload.value)); }),
     ] : [];
     bridge?.getUpdateStatus().then(setUpdateStatus).catch(() => undefined);
     bridge?.getLaunchAtStartup().then(setStartupStatus).catch(() => undefined);
     bridge?.listReminders().then(receiveReminders).catch(() => undefined);
     return () => { window.clearTimeout(clockTimeout); if (clockId) window.clearInterval(clockId); if (seekPreviewTimeoutRef.current !== undefined) window.clearTimeout(seekPreviewTimeoutRef.current); unsubscribers.forEach(unsubscribe => unsubscribe()); };
   }, []);
+
+  useEffect(() => {
+    if (!expanded || activeTab !== 'overview' || !media.available || !media.isPlaying || !media.duration || seekPreview !== null) return;
+    setPlaybackClock(Date.now());
+    const playbackTick = window.setInterval(() => setPlaybackClock(Date.now()), 250);
+    return () => window.clearInterval(playbackTick);
+  }, [expanded, activeTab, media.available, media.isPlaying, media.duration, seekPreview]);
 
   useEffect(() => {
     const capsule = document.querySelector<HTMLElement>('.capsule');
@@ -372,7 +382,9 @@ function App() {
   const capsuleHasStatus = timerVisible || media.available;
   const shownTrack = media.available ? media.title || media.artist || 'Без названия' : 'Нет системного трека';
   const shownArtist = media.available ? [media.title ? media.artist : '', media.album].filter(Boolean).join(' · ') || 'Медиасессия Windows' : 'Запустите музыку для управления';
-  const shownPosition = media.available ? (media.position || 0) : trackSeconds;
+  const shownPosition = media.available
+    ? estimateMediaPosition(media.position ?? 0, media.duration ?? 0, Boolean(media.isPlaying && expanded && activeTab === 'overview' && seekPreview === null), mediaPositionUpdatedAtRef.current, playbackClock)
+    : trackSeconds;
   const shownDuration = media.available ? (media.duration || 0) : 240;
   const displayedPosition = Math.min(shownDuration, Math.max(0, seekPreview ?? shownPosition));
   const canSeekTrack = Boolean(media.available && media.canSeek && shownDuration > 0);
@@ -535,7 +547,7 @@ function App() {
               </div>}
               {activeTab === 'game' && <div className="game-view"><div className="section-heading"><div><span className="eyebrow">Во время игры</span><h2>Игровой оверлей</h2></div><span className={`unavailable-pill ${providerStatus.metricsAvailable ? 'provider-online' : ''}`}><i /> {providerStatus.metricsAvailable ? 'СИСТЕМНЫЕ ДАННЫЕ' : 'ПРОВАЙДЕР ОЖИДАЕТ'}</span><button className="game-hud-enable" onClick={() => update('gameHudEnabled', true)}>В угол <ArrowUpRight size={13} /></button></div><div className="metric-grid"><Metric icon={<Activity size={16} />} name="FPS" value={metrics.fps == null ? '—' : String(metrics.fps)} unit="кадр/с" sub={metrics.fpsAvailable ? 'PresentMon · активное окно' : 'Ждём кадры игры'} /><Metric icon={<Cpu size={16} />} name="CPU" value={metrics.cpu == null ? '—' : String(Math.round(metrics.cpu))} unit="%" sub="Загрузка процессора" /><Metric icon={<Monitor size={16} />} name="GPU" value={metrics.gpu == null ? '—' : String(Math.round(metrics.gpu))} unit="%" sub={metrics.gpu == null ? 'Счётчик недоступен' : 'Загрузка видеокарты'} /><Metric icon={<Disc3 size={16} />} name="RAM" value={metrics.ram == null ? '—' : String(Math.round(metrics.ram))} unit="%" sub="Использование памяти" /></div><div className="provider-note"><CircleHelp size={16} /><div><strong>{metrics.fpsAvailable ? 'Показатели идут в реальном времени' : 'Ожидание игры'}</strong><span>{metrics.fpsAvailable ? 'FPS считывается PresentMon для активного окна. CPU, GPU, RAM и задержка поступают от Windows provider.' : 'Запустите игру, чтобы получить FPS. CPU/RAM и сеть обновляются через Windows provider; недоступные показатели отображаются прочерком.'}</span></div></div><div className="provider-footer"><span><span className="status-dot" /> Оверлей активен</span><span>Ping · {metrics.ping == null ? '—' : `${metrics.ping} мс`}</span></div></div>}
               {activeTab === 'timer' && <div className="timer-view"><div className="timer-copy"><span className="eyebrow">ФОКУС-СЕССИЯ</span><h2>{notice === 'Таймер завершён' ? 'Отличная работа!' : timerOn ? 'Хороший темп.' : seconds ? 'Небольшая пауза.' : 'Время для фокуса.'}</h2><p>{timerOn ? 'Оставайтесь в своём ритме — время видно и в компактной капсуле.' : seconds ? 'Таймер на паузе. Продолжите или измените длительность.' : 'Выберите время и посвятите его одному важному делу.'}</p><label className="timer-duration-field"><span>Длительность</span><div><input type="number" min="1" max="180" step="1" value={timerMinutes} disabled={timerOn} onFocus={() => window.islandBridge?.setTextInputFocused(true)} onChange={event => changeTimerMinutes(event.target.value)} onBlur={() => { window.islandBridge?.setTextInputFocused(false); normalizeTimerMinutes(); }} aria-label="Длительность таймера в минутах" /><small>мин</small></div></label></div><div className="timer-face" style={{ background: `conic-gradient(var(--accent) 0 ${timerProgress}%, rgba(255,255,255,.07) ${timerProgress}% 100%)` }}><div className="timer-face-inner"><span>{fmt(timerDisplaySeconds)}</span><small>{timerOn ? 'ОСТАЛОСЬ' : 'МИНУТЫ · СЕКУНДЫ'}</small></div></div><div className="timer-actions"><button className="timer-adjust" disabled={timerOn || timerDurationMinutes <= 1} onClick={() => adjustTimerMinutes(-1)} aria-label="Уменьшить на минуту"><Minus size={15} /> 1 мин</button><button className="timer-start" onClick={startTimer}>{timerOn ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> {seconds && seconds < timerDurationMinutes * 60 ? 'Продолжить' : 'Начать фокус'}</>}</button><button className="timer-adjust" disabled={timerOn || timerDurationMinutes >= 180} onClick={() => adjustTimerMinutes(1)} aria-label="Увеличить на минуту"><Plus size={15} /> 1 мин</button><button className="timer-reset" onClick={() => { setTimerOn(false); setSeconds(0); setNotice(''); }} title="Сбросить таймер" aria-label="Сбросить таймер"><RotateCcw size={14} /></button></div>{notice === 'Таймер завершён' && <div className="timer-complete" role="status"><Check size={14} /> Время вышло — хорошая работа. Пора немного отдохнуть.</div>}</div>}
-              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.22</span></footer>
+              <footer className="panel-footer"><span><span className="status-dot" /> Остров активен</span><span>Windows · overlay <span className="footer-divider">/</span> 0.3.23</span></footer>
             </>
           )}
           </>}
