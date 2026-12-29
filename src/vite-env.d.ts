@@ -85,7 +85,6 @@ interface Window {
     setOffsetX: (offset: number) => void;
     setOffsetY: (offset: number) => void;
     beginIslandDrag: () => void;
-    moveIslandDrag: (deltaX: number, deltaY: number) => void;
     endIslandDrag: () => void;
     onIslandPosition: (callback: (position: { offsetX: number; offsetY: number }) => void) => () => void;
     setGameMode: (enabled: boolean) => void;

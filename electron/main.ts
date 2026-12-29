@@ -32,6 +32,8 @@ let islandOffsetX = 0;
 let islandOffsetY = 0;
 let islandDragging = false;
 let dragStartBounds: Electron.Rectangle | null = null;
+let dragStartPointer: Electron.Point | null = null;
+let islandDragTimer: NodeJS.Timeout | null = null;
 let islandMoveTimer: NodeJS.Timeout | null = null;
 let presentMonPid = 0;
 let presentMonHeader: string[] | null = null;
@@ -126,22 +128,32 @@ function beginIslandDrag() {
   if (!island || island.isDestroyed() || gameHudEnabled || islandDragging) return;
   islandDragging = true;
   dragStartBounds = island.getBounds();
+  dragStartPointer = screen.getCursorScreenPoint();
+  if (islandMoveTimer) clearInterval(islandMoveTimer);
+  islandMoveTimer = null;
+  if (islandDragTimer) clearInterval(islandDragTimer);
   if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
   shrinkWindowTimer = null;
   stopPointerPolling(false);
   setIslandIgnoreMouseEvents(false);
+  // Poll the OS cursor instead of flooding IPC with renderer mousemove events.
+  // This keeps dragging responsive even if the transparent renderer misses a frame.
+  islandDragTimer = setInterval(updateIslandDragFromCursor, 16);
 }
 
-function moveIslandDrag(deltaX: number, deltaY: number) {
-  if (!island || island.isDestroyed() || !islandDragging || !dragStartBounds) return;
-  const display = screen.getPrimaryDisplay();
-  const area = display.workArea;
+function updateIslandDragFromCursor() {
+  if (!island || island.isDestroyed() || !islandDragging || !dragStartBounds || !dragStartPointer) return;
+  const pointer = screen.getCursorScreenPoint();
+  const deltaX = pointer.x - dragStartPointer.x;
+  const deltaY = pointer.y - dragStartPointer.y;
+  if (Math.hypot(deltaX, deltaY) < 5) return;
+
+  const area = screen.getPrimaryDisplay().workArea;
   const centeredX = Math.round(area.x + (area.width - dragStartBounds.width) / 2);
   const browserOffset = browserSafeMode && browserForeground ? 64 : 16;
   const homeY = area.y + browserOffset;
   const position = calculateIslandDragPosition(dragStartBounds, deltaX, deltaY, area, homeY);
   island.setPosition(position.x, position.y);
-
   islandOffsetX = clampOffsetX(position.x - centeredX);
   islandOffsetY = clampOffset(position.y - homeY);
 }
@@ -149,7 +161,10 @@ function moveIslandDrag(deltaX: number, deltaY: number) {
 function endIslandDrag() {
   if (!islandDragging) return;
   islandDragging = false;
+  if (islandDragTimer) clearInterval(islandDragTimer);
+  islandDragTimer = null;
   dragStartBounds = null;
+  dragStartPointer = null;
   sendToRenderer('island:position-changed', { offsetX: islandOffsetX, offsetY: islandOffsetY });
   if (expanded && !gameHudEnabled) setIslandIgnoreMouseEvents(false);
   else startPointerPolling();
@@ -845,11 +860,6 @@ app.whenReady().then(() => {
     if (island && !island.isDestroyed()) animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), island.getBounds().height));
   });
   ipcMain.on('island:drag-start', () => beginIslandDrag());
-  ipcMain.on('island:drag-move', (_event, rawDeltaX: unknown, rawDeltaY: unknown) => {
-    const deltaX = Number(rawDeltaX);
-    const deltaY = Number(rawDeltaY);
-    if (Number.isFinite(deltaX) && Number.isFinite(deltaY) && Math.abs(deltaX) <= 10_000 && Math.abs(deltaY) <= 10_000) moveIslandDrag(deltaX, deltaY);
-  });
   ipcMain.on('island:drag-end', () => endIslandDrag());
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
   ipcMain.on('island:set-volume', (_event, rawValue: unknown) => {
@@ -874,6 +884,8 @@ app.on('will-quit', () => {
   providerRestartTimer = null;
   globalShortcut.unregisterAll();
   if (pointerTimer) clearInterval(pointerTimer);
+  if (islandDragTimer) clearInterval(islandDragTimer);
+  if (islandMoveTimer) clearInterval(islandMoveTimer);
   if (shrinkWindowTimer) clearTimeout(shrinkWindowTimer);
   if (updateWatchdog) clearTimeout(updateWatchdog);
   if (textInputFocusTimer) clearTimeout(textInputFocusTimer);

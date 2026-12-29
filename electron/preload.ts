@@ -28,7 +28,6 @@ contextBridge.exposeInMainWorld('islandBridge', {
   setOffsetX: (offset: number) => ipcRenderer.send('island:offset-x', offset),
   setOffsetY: (offset: number) => ipcRenderer.send('island:offset-y', offset),
   beginIslandDrag: () => ipcRenderer.send('island:drag-start'),
-  moveIslandDrag: (deltaX: number, deltaY: number) => ipcRenderer.send('island:drag-move', deltaX, deltaY),
   endIslandDrag: () => ipcRenderer.send('island:drag-end'),
   onIslandPosition: (callback: (position: { offsetX: number; offsetY: number }) => void) => subscribe('island:position-changed', callback),
   setGameMode: (enabled: boolean) => ipcRenderer.send('island:game-mode', enabled),
