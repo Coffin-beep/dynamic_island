@@ -47,7 +47,7 @@ let settingsWriteTimer: NodeJS.Timeout | null = null;
 let pendingSettingsWrite: string | null = null;
 let latestMediaState: Record<string, unknown> = { available: false };
 let lastMediaIdentity = '';
-let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; canSeek?: boolean; sentAt: number } = { sentAt: 0 };
+let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; canSeek?: boolean } = {};
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
 let latestVolumeState: Record<string, unknown> = { available: false };
 let capsuleBounds: RoundedRect | null = null;
@@ -507,10 +507,11 @@ function startWindowsProvider() {
           const canSeek = typeof data.canSeek === 'boolean' ? data.canSeek : undefined;
           const seekCompleted = data.seekCompleted === true;
           const changed = position !== lastForwardedTimeline.position || duration !== lastForwardedTimeline.duration || isPlaying !== lastForwardedTimeline.isPlaying || canSeek !== lastForwardedTimeline.canSeek;
-          const now = Date.now();
-          if (expanded && (changed || seekCompleted) && (seekCompleted || now - lastForwardedTimeline.sentAt >= 1000)) {
+          // The provider already reports on its one-second cadence. A second throttle here
+          // could randomly drop alternate updates when the two timers drift out of phase.
+          if (expanded && (changed || seekCompleted)) {
             sendToRenderer('island:media-timeline', data);
-            lastForwardedTimeline = { position, duration, isPlaying, canSeek, sentAt: now };
+            lastForwardedTimeline = { position, duration, isPlaying, canSeek };
           }
         }
         else if (data.type === 'volume') { latestVolumeState = data; sendToRenderer('island:volume', data); }
