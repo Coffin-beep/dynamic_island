@@ -123,6 +123,32 @@ internal static class Program
                 case "playPause": await session.TryTogglePlayPauseAsync(); break;
                 case "next": await session.TrySkipNextAsync(); break;
                 case "previous": await session.TrySkipPreviousAsync(); break;
+                case "seek":
+                {
+                    var requestedPosition = root.GetProperty("position").GetDouble();
+                    var playback = session.GetPlaybackInfo();
+                    if (!double.IsFinite(requestedPosition) || requestedPosition < 0 || !playback.Controls.IsPlaybackPositionEnabled) return;
+                    var timeline = session.GetTimelineProperties();
+                    var minPosition = Math.Max(0, timeline.MinSeekTime.TotalSeconds);
+                    var maxPosition = timeline.MaxSeekTime.TotalSeconds;
+                    if (!double.IsFinite(maxPosition) || maxPosition <= minPosition) maxPosition = timeline.EndTime.TotalSeconds;
+                    if (!double.IsFinite(maxPosition) || maxPosition <= minPosition) return;
+                    var targetPosition = Math.Clamp(requestedPosition, minPosition, maxPosition);
+                    if (await session.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(targetPosition).Ticks))
+                    {
+                        await UpdateMedia(manager);
+                        var updatedTimeline = session.GetTimelineProperties();
+                        var updatedPlayback = session.GetPlaybackInfo();
+                        await Emit(new
+                        {
+                            type = "media-timeline", position = Math.Max(0, updatedTimeline.Position.TotalSeconds),
+                            duration = Math.Max(0, updatedTimeline.EndTime.TotalSeconds),
+                            isPlaying = updatedPlayback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+                            canSeek = updatedPlayback.Controls.IsPlaybackPositionEnabled, seekCompleted = true
+                        });
+                    }
+                    return;
+                }
             }
             await UpdateMedia(manager);
         }
@@ -169,7 +195,7 @@ internal static class Program
                 {
                     type = "media", available = true,
                     title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
-                    artwork = _lastArtwork, isPlaying, position, duration
+                    artwork = _lastArtwork, isPlaying, position, duration, canSeek = playback.Controls.IsPlaybackPositionEnabled
                 });
                 if (trackChanged)
                 {
@@ -183,7 +209,7 @@ internal static class Program
                             {
                                 type = "media", available = true,
                                 title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
-                                artwork, isPlaying, position, duration
+                                artwork, isPlaying, position, duration, canSeek = playback.Controls.IsPlaybackPositionEnabled
                             });
                         }
                     }
@@ -192,7 +218,7 @@ internal static class Program
             }
             else
             {
-                await Emit(new { type = "media-timeline", position, duration, isPlaying });
+                await Emit(new { type = "media-timeline", position, duration, isPlaying, canSeek = playback.Controls.IsPlaybackPositionEnabled });
             }
         }
         catch

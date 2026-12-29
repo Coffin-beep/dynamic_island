@@ -47,7 +47,7 @@ let settingsWriteTimer: NodeJS.Timeout | null = null;
 let pendingSettingsWrite: string | null = null;
 let latestMediaState: Record<string, unknown> = { available: false };
 let lastMediaIdentity = '';
-let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; sentAt: number } = { sentAt: 0 };
+let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; canSeek?: boolean; sentAt: number } = { sentAt: 0 };
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
 let latestVolumeState: Record<string, unknown> = { available: false };
 let capsuleBounds: RoundedRect | null = null;
@@ -504,11 +504,13 @@ function startWindowsProvider() {
           const position = typeof data.position === 'number' ? data.position : undefined;
           const duration = typeof data.duration === 'number' ? data.duration : undefined;
           const isPlaying = typeof data.isPlaying === 'boolean' ? data.isPlaying : undefined;
-          const changed = position !== lastForwardedTimeline.position || duration !== lastForwardedTimeline.duration || isPlaying !== lastForwardedTimeline.isPlaying;
+          const canSeek = typeof data.canSeek === 'boolean' ? data.canSeek : undefined;
+          const seekCompleted = data.seekCompleted === true;
+          const changed = position !== lastForwardedTimeline.position || duration !== lastForwardedTimeline.duration || isPlaying !== lastForwardedTimeline.isPlaying || canSeek !== lastForwardedTimeline.canSeek;
           const now = Date.now();
-          if (expanded && changed && now - lastForwardedTimeline.sentAt >= 1000) {
+          if (expanded && (changed || seekCompleted) && (seekCompleted || now - lastForwardedTimeline.sentAt >= 1000)) {
             sendToRenderer('island:media-timeline', data);
-            lastForwardedTimeline = { position, duration, isPlaying, sentAt: now };
+            lastForwardedTimeline = { position, duration, isPlaying, canSeek, sentAt: now };
           }
         }
         else if (data.type === 'volume') { latestVolumeState = data; sendToRenderer('island:volume', data); }
@@ -862,6 +864,11 @@ app.whenReady().then(() => {
   ipcMain.on('island:drag-start', () => beginIslandDrag());
   ipcMain.on('island:drag-end', () => endIslandDrag());
   ipcMain.on('island:media-command', (_event, action: 'playPause' | 'next' | 'previous') => sendMediaCommand(action));
+  ipcMain.on('island:media-seek', (_event, rawPosition: unknown) => {
+    const position = Number(rawPosition);
+    if (!Number.isFinite(position) || position < 0 || position > 86_400 || latestMediaState.available !== true || latestMediaState.canSeek !== true) return;
+    if (mediaProvider?.stdin.writable) mediaProvider.stdin.write(`${JSON.stringify({ action: 'seek', position })}\n`);
+  });
   ipcMain.on('island:set-volume', (_event, rawValue: unknown) => {
     const value = Number(rawValue);
     if (!Number.isFinite(value) || !mediaProvider?.stdin.writable) return;
