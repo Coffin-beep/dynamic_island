@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "concurrently -k \"vite --host 0.0.0.0\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "build": "tsc -b && vite build && tsc -p electron/tsconfig.json",
-    "test:geometry": "node --experimental-default-type=module --experimental-strip-types --test tests/capsuleGeometry.test.mjs",
+    "test:geometry": "node --experimental-default-type=module --experimental-strip-types --test tests/capsuleGeometry.test.mjs tests/islandPosition.test.mjs",
     "build:provider": "dotnet publish providers/WindowsMediaProvider/WindowsMediaProvider.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist-native",
     "preview": "vite preview --host 0.0.0.0",
     "desktop": "electron .",

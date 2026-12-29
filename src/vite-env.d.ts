@@ -52,6 +52,7 @@ interface IslandSettings {
   theme: string;
   accent: string;
   radius: number;
+  offsetX: number;
   offsetY: number;
   font: string;
   snow: boolean;
@@ -81,7 +82,12 @@ interface Window {
     setExpandedMouseInteractive: (interactive: boolean) => void;
     setTextInputFocused: (focused: boolean) => void;
     setExpanded: (expanded: boolean) => void;
+    setOffsetX: (offset: number) => void;
     setOffsetY: (offset: number) => void;
+    beginIslandDrag: () => void;
+    moveIslandDrag: (deltaX: number, deltaY: number) => void;
+    endIslandDrag: () => void;
+    onIslandPosition: (callback: (position: { offsetX: number; offsetY: number }) => void) => () => void;
     setGameMode: (enabled: boolean) => void;
     setGameHud: (settings: Pick<IslandSettings, 'gameHudEnabled' | 'gameHudCorner' | 'gameHudDisplay'>) => void;
     setGameHudControlBounds: (bounds: { left: number; top: number; right: number; bottom: number }) => void;
