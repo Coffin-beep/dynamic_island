@@ -40,6 +40,9 @@
   100% { opacity: .68; transform: scale(1); }
 }
 .capsule-clock-only {
+  min-width: 118px;
+  justify-content: center;
+  padding-inline: 14px;
   background: linear-gradient(180deg, rgba(28, 30, 35, .98), rgba(10, 12, 16, .98));
 }
 
