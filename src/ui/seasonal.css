@@ -1,5 +1,5 @@
 /* Seasonal accents are opt-in and never replace the selected theme background. */
-.capsule-wrap { position: relative; display: flex; justify-content: center; }
+.capsule-wrap { position: relative; display: flex; justify-content: center; width: fit-content; max-width: 100%; }
 
 .seasonal .expanded-panel {
   position: relative;
@@ -22,9 +22,9 @@
 .seasonal-garland {
   position: absolute;
   z-index: 4;
-  top: 38px;
-  left: 6%;
-  right: 6%;
+  top: 28px;
+  left: 4%;
+  right: 4%;
   height: 0;
   pointer-events: none;
   opacity: var(--garland-brightness, .72);

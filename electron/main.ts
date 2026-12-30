@@ -84,8 +84,8 @@ function readSavedGameHud() {
 }
 
 function standardIslandBounds(display = screen.getPrimaryDisplay(), height = 64) {
-  const width = 560;
   const area = display.workArea;
+  const width = Math.min(620, area.width);
   const centeredX = Math.round(area.x + (area.width - width) / 2);
   const browserOffset = browserSafeMode && browserForeground ? 64 : 16;
   const x = Math.max(area.x, Math.min(area.x + area.width - width, centeredX + islandOffsetX));
