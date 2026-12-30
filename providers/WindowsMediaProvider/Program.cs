@@ -12,7 +12,7 @@ internal static class Program
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly Channel<string> Commands = Channel.CreateUnbounded<string>();
     private static readonly SemaphoreSlim MediaUpdateLock = new(1, 1);
-    private static readonly SemaphoreSlim MediaVolumeLock = new(1, 1);
+    private static readonly SemaphoreSlim VolumeLock = new(1, 1);
     private static readonly SemaphoreSlim OutputLock = new(1, 1);
     private static readonly string[] BrowserMediaTokens = { "arc", "brave", "browser", "chrome", "chromium", "firefox", "librewolf", "msedge", "microsoftedge", "opera", "vivaldi", "waterfox", "yandex", "vkontakte", "vk" };
     private static readonly string[] MusicServiceTokens = { "music.yandex", "yandex.music", "yandex music", "yandexmusic", "яндекс музыка", "vk.com/music", "vk.com/audio", "music.vk", "vk.music", "vk_music", "vkmusic", "vk music", "vkontakte music", "вк музыка", "вконтакте музыка" };
@@ -25,10 +25,8 @@ internal static class Program
     private static DateTime _lastPing = DateTime.MinValue;
     private static volatile bool _gameMode;
     private static int _metricTick;
-    private static int _mediaVolumeTick;
-    private static double? _lastMediaVolume;
-    private static string _lastMediaVolumeSource = string.Empty;
-    private static bool _mediaVolumeAvailable;
+    private static int _volumeTick;
+    private static double? _lastVolume;
     private static int _foregroundPid = -1;
     private static bool _hasMediaState;
     private static string _lastMediaKey = string.Empty;
@@ -41,6 +39,13 @@ internal static class Program
         try { manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
         catch (Exception ex) { await Emit(new { type = "provider", mediaAvailable = false, message = ex.Message }); }
         await Emit(new { type = "provider", mediaAvailable = manager is not null, metricsAvailable = true });
+        try
+        {
+            _lastVolume = AudioEndpointVolume.GetPercent();
+            await Emit(new { type = "volume", value = _lastVolume, available = true });
+        }
+        catch { await Emit(new { type = "volume", available = false }); }
+
         _ = Task.Run(ReadCommands);
         _ = Task.Run(() => ProcessCommands(manager));
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
@@ -53,6 +58,7 @@ internal static class Program
                 await UpdateMetrics(++_metricTick % 2 == 0);
                 await Emit(new { type = "metrics", cpu = _cpu, gpu = _gpu, ram = GetRamUsage(), ping = _ping, fps = (double?)null, fpsAvailable = false, foregroundPid = _foregroundPid });
             }
+            if (++_volumeTick % 3 == 0) await UpdateVolume();
         } while (await timer.WaitForNextTickAsync());
     }
 
@@ -61,65 +67,20 @@ internal static class Program
         await foreach (var command in Commands.Reader.ReadAllAsync()) await HandleCommand(manager, command);
     }
 
-    private static async Task UpdateMediaVolume(GlobalSystemMediaTransportControlsSession? session, bool force = false)
+    private static async Task UpdateVolume()
     {
-        var source = session?.SourceAppUserModelId ?? string.Empty;
-        var sourceChanged = !string.Equals(source, _lastMediaVolumeSource, StringComparison.OrdinalIgnoreCase);
-        if (!force && !sourceChanged && ++_mediaVolumeTick % 3 != 0) return;
-        _lastMediaVolumeSource = source;
-        _mediaVolumeTick = 0;
-
-        await MediaVolumeLock.WaitAsync();
+        await VolumeLock.WaitAsync();
         try
         {
-            var diagnostic = string.Empty;
-            var value = session is null ? null : MediaSessionVolume.GetPercent(source, out diagnostic);
-            if (value is null)
+            var value = AudioEndpointVolume.GetPercent();
+            if (_lastVolume is null || Math.Abs(value - _lastVolume.Value) >= 1)
             {
-                if (_mediaVolumeAvailable || sourceChanged || force)
-                    await Emit(new { type = "media-volume", available = false, message = session is null ? "Медиаплеер не найден" : $"Не удалось найти аудиосессию этого плеера ({diagnostic})" });
-                _mediaVolumeAvailable = false;
-                _lastMediaVolume = null;
-                return;
-            }
-
-            if (!_mediaVolumeAvailable || _lastMediaVolume is null || Math.Abs(value.Value - _lastMediaVolume.Value) >= 1 || sourceChanged || force)
-            {
-                _lastMediaVolume = value.Value;
-                _mediaVolumeAvailable = true;
-                await Emit(new { type = "media-volume", value = value.Value, available = true });
+                _lastVolume = value;
+                await Emit(new { type = "volume", value, available = true });
             }
         }
-        catch (Exception ex)
-        {
-            _mediaVolumeAvailable = false;
-            _lastMediaVolume = null;
-            await Emit(new { type = "media-volume", available = false, message = ex.Message });
-        }
-        finally { MediaVolumeLock.Release(); }
-    }
-
-    private static async Task SetMediaVolume(GlobalSystemMediaTransportControlsSessionManager? manager, double requestedValue)
-    {
-        await MediaVolumeLock.WaitAsync();
-        try
-        {
-            var session = await GetPreferredMediaSessionAsync(manager);
-            if (session is null) throw new InvalidOperationException("Медиаплеер не найден");
-            var value = MediaSessionVolume.SetPercent(session.SourceAppUserModelId, requestedValue);
-            _lastMediaVolumeSource = session.SourceAppUserModelId;
-            _lastMediaVolume = value;
-            _mediaVolumeAvailable = true;
-            _mediaVolumeTick = 0;
-            await Emit(new { type = "media-volume", value, available = true });
-        }
-        catch (Exception ex)
-        {
-            _mediaVolumeAvailable = false;
-            _lastMediaVolume = null;
-            await Emit(new { type = "media-volume", available = false, message = ex.Message });
-        }
-        finally { MediaVolumeLock.Release(); }
+        catch { /* Audio devices can change while the app is running. */ }
+        finally { VolumeLock.Release(); }
     }
 
     private static async Task ReadCommands()
@@ -140,9 +101,19 @@ internal static class Program
                 _gameMode = root.GetProperty("enabled").GetBoolean();
                 return;
             }
-            if (action == "setMediaVolume")
+            if (action == "setVolume")
             {
-                await SetMediaVolume(manager, root.GetProperty("value").GetDouble());
+                await VolumeLock.WaitAsync();
+                try
+                {
+                    _lastVolume = AudioEndpointVolume.SetPercent(root.GetProperty("value").GetDouble());
+                    await Emit(new { type = "volume", value = _lastVolume, available = true });
+                }
+                catch (Exception ex)
+                {
+                    await Emit(new { type = "volume", value = _lastVolume, available = false, message = ex.Message });
+                }
+                finally { VolumeLock.Release(); }
                 return;
             }
             var session = await GetPreferredMediaSessionAsync(manager);
@@ -194,7 +165,6 @@ internal static class Program
     private static async Task UpdateMediaCore(GlobalSystemMediaTransportControlsSessionManager? manager)
     {
         var session = await GetPreferredMediaSessionAsync(manager);
-        await UpdateMediaVolume(session);
         if (session is null)
         {
             if (_hasMediaState) await Emit(new { type = "media", available = false });
