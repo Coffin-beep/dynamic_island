@@ -83,7 +83,9 @@ function readSavedGameHud() {
   } catch { return { enabled: false, corner: 'top-right' as GameHudCorner, display: 'metrics' as GameHudDisplay, browserSafeMode: true }; }
 }
 
-function standardIslandBounds(display = screen.getPrimaryDisplay(), height = 64) {
+const COLLAPSED_ISLAND_HEIGHT = 88; // Includes the full opt-in garland below the capsule.
+
+function standardIslandBounds(display = screen.getPrimaryDisplay(), height = COLLAPSED_ISLAND_HEIGHT) {
   const area = display.workArea;
   const width = Math.min(620, area.width);
   const centeredX = Math.round(area.x + (area.width - width) / 2);
@@ -121,7 +123,7 @@ function animateIslandBounds(target: Electron.Rectangle, duration = 260) {
 
 function repositionStandardIsland() {
   if (!island || island.isDestroyed() || gameHudEnabled || islandDragging) return;
-  animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
+  animateIslandBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : COLLAPSED_ISLAND_HEIGHT));
 }
 
 function beginIslandDrag() {
@@ -419,7 +421,7 @@ function createIsland() {
     if (!gameHudEnabled) {
       expanded = false;
       island.setFocusable(false);
-      island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), 64));
+      island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), COLLAPSED_ISLAND_HEIGHT));
     }
     mouseEventsIgnored = null;
     setIslandIgnoreMouseEvents(true);
@@ -846,7 +848,7 @@ app.whenReady().then(() => {
       if (pid) startPresentMon(pid); else stopPresentMon();
     } else {
       stopPresentMon();
-      island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : 64));
+      island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), expanded ? 700 : COLLAPSED_ISLAND_HEIGHT));
       if (expanded) setIslandIgnoreMouseEvents(false);
       startPointerPolling();
     }
