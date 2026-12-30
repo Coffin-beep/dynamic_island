@@ -49,7 +49,7 @@ let latestMediaState: Record<string, unknown> = { available: false };
 let lastMediaIdentity = '';
 let lastForwardedTimeline: { position?: number; duration?: number; isPlaying?: boolean; canSeek?: boolean } = {};
 let latestProviderStatus: Record<string, unknown> = { mediaAvailable: false, metricsAvailable: false };
-let latestVolumeState: Record<string, unknown> = { available: false };
+let latestMediaVolumeState: Record<string, unknown> = { available: false };
 let capsuleBounds: RoundedRect | null = null;
 let expandedPointerInside = false;
 let textInputFocusTimer: NodeJS.Timeout | null = null;
@@ -431,7 +431,7 @@ function createIsland() {
     sendToRenderer('island:metrics', { ...lastMetrics, fps: fpsValue, fpsAvailable: fpsValue !== null });
     sendToRenderer('island:update-status', latestUpdateStatus);
     sendToRenderer('island:reminders', reminders);
-    sendToRenderer('island:volume', latestVolumeState);
+    sendToRenderer('island:media-volume', latestMediaVolumeState);
   });
   if (app.isPackaged) island.loadFile(path.join(__dirname, '../dist/index.html'));
   else island.loadURL(devUrl);
@@ -539,7 +539,7 @@ function startWindowsProvider() {
             lastForwardedTimeline = { position, duration, isPlaying, canSeek };
           }
         }
-        else if (data.type === 'volume') { latestVolumeState = data; sendToRenderer('island:volume', data); }
+        else if (data.type === 'media-volume') { latestMediaVolumeState = data; sendToRenderer('island:media-volume', data); }
         else if (data.type === 'provider') { latestProviderStatus = data; sendToRenderer('island:provider-status', data); }
       } catch { /* ignore incomplete/non-JSON provider output */ }
     }
@@ -896,10 +896,10 @@ app.whenReady().then(() => {
     if (!Number.isFinite(position) || position < 0 || position > 86_400 || latestMediaState.available !== true || latestMediaState.canSeek !== true) return;
     if (mediaProvider?.stdin.writable) mediaProvider.stdin.write(`${JSON.stringify({ action: 'seek', position })}\n`);
   });
-  ipcMain.on('island:set-volume', (_event, rawValue: unknown) => {
+  ipcMain.on('island:set-media-volume', (_event, rawValue: unknown) => {
     const value = Number(rawValue);
     if (!Number.isFinite(value) || !mediaProvider?.stdin.writable) return;
-    mediaProvider.stdin.write(`${JSON.stringify({ action: 'setVolume', value: Math.max(0, Math.min(100, value)) })}\n`);
+    mediaProvider.stdin.write(`${JSON.stringify({ action: 'setMediaVolume', value: Math.max(0, Math.min(100, value)) })}\n`);
   });
   ipcMain.on('island:game-mode', (_event, enabled: boolean) => {
     gameMode = enabled;
