@@ -72,11 +72,12 @@ internal static class Program
         await MediaVolumeLock.WaitAsync();
         try
         {
-            var value = session is null ? null : MediaSessionVolume.GetPercent(source);
+            var diagnostic = string.Empty;
+            var value = session is null ? null : MediaSessionVolume.GetPercent(source, out diagnostic);
             if (value is null)
             {
                 if (_mediaVolumeAvailable || sourceChanged || force)
-                    await Emit(new { type = "media-volume", available = false, message = session is null ? "Медиаплеер не найден" : "Не удалось найти аудиосессию этого плеера" });
+                    await Emit(new { type = "media-volume", available = false, message = session is null ? "Медиаплеер не найден" : $"Не удалось найти аудиосессию этого плеера ({diagnostic})" });
                 _mediaVolumeAvailable = false;
                 _lastMediaVolume = null;
                 return;

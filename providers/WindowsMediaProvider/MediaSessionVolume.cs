@@ -9,15 +9,21 @@ internal static class MediaSessionVolume
     private const int ErrorInsufficientBuffer = 122;
     private const uint TokenQuery = 0x0008;
 
-    public static double? GetPercent(string? sourceAppUserModelId) => WithMatchingSessions<double?>(sourceAppUserModelId, sessions =>
+    public static double? GetPercent(string? sourceAppUserModelId, out string diagnostics)
     {
-        foreach (var session in sessions)
+        var observedSessions = new List<string>();
+        var value = WithMatchingSessions<double?>(sourceAppUserModelId, sessions =>
         {
-            Marshal.ThrowExceptionForHR(session.Volume.GetMasterVolume(out var value));
-            return Math.Clamp(value * 100d, 0, 100);
-        }
-        return null;
-    });
+            foreach (var session in sessions)
+            {
+                Marshal.ThrowExceptionForHR(session.Volume.GetMasterVolume(out var current));
+                return Math.Clamp(current * 100d, 0, 100);
+            }
+            return null;
+        }, observedSessions);
+        diagnostics = $"source={sourceAppUserModelId ?? "(empty)"}; sessions={FormatObservedSessions(observedSessions)}";
+        return value;
+    }
 
     public static double SetPercent(string? sourceAppUserModelId, double percent) => WithMatchingSessions<double>(sourceAppUserModelId, sessions =>
     {
@@ -37,7 +43,7 @@ internal static class MediaSessionVolume
         return actual ?? throw new InvalidOperationException("Could not set the current media app volume.");
     });
 
-    private static T WithMatchingSessions<T>(string? sourceAppUserModelId, Func<List<MatchedSession>, T> action)
+    private static T WithMatchingSessions<T>(string? sourceAppUserModelId, Func<List<MatchedSession>, T> action, List<string>? observedSessions = null)
     {
         var matches = new List<MatchedSession>();
         IMMDeviceEnumerator? deviceEnumerator = null;
@@ -77,9 +83,11 @@ internal static class MediaSessionVolume
                                 Marshal.ThrowExceptionForHR(sessionEnumerator.GetSession(index, out control));
                                 var control2 = (IAudioSessionControl2)control;
                                 Marshal.ThrowExceptionForHR(control2.GetState(out var state));
-                                if (state == AudioSessionStateExpired) continue;
                                 Marshal.ThrowExceptionForHR(control2.GetProcessId(out var processId));
-                                if (!MatchesSource(sourceAppUserModelId, processId)) continue;
+                                var isMatch = MatchesSource(sourceAppUserModelId, processId);
+                                if (observedSessions is { Count: < 12 })
+                                    observedSessions.Add($"{GetProcessName(processId)}#{processId}:{(state == AudioSessionStateExpired ? "expired" : state == 0 ? "active" : "inactive")}{(isMatch ? "*" : string.Empty)}");
+                                if (state == AudioSessionStateExpired || !isMatch) continue;
                                 matches.Add(new MatchedSession(control!, (ISimpleAudioVolume)control!, state));
                                 control = null; // The matched control is released after the operation.
                             }
@@ -146,7 +154,8 @@ internal static class MediaSessionVolume
 
             // Some Windows builds expose a package AUMID while the corresponding audio
             // session belongs to the conventional browser process name.
-            return (source.Contains("microsoftedge", StringComparison.Ordinal) && processName == "msedge")
+            return (source.Contains("spotify", StringComparison.Ordinal) && processName.StartsWith("spotify", StringComparison.Ordinal))
+                || (source.Contains("microsoftedge", StringComparison.Ordinal) && processName == "msedge")
                 || (source.Contains("googlechrome", StringComparison.Ordinal) && processName == "chrome")
                 || (source.Contains("mozilla", StringComparison.Ordinal) && processName == "firefox");
         }
@@ -168,6 +177,24 @@ internal static class MediaSessionVolume
         }
         catch { return null; }
         finally { if (token != IntPtr.Zero) CloseHandle(token); }
+    }
+
+    private static string GetProcessName(uint processId)
+    {
+        if (processId == 0) return "system";
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            return process.ProcessName;
+        }
+        catch { return "unknown"; }
+    }
+
+    private static string FormatObservedSessions(List<string> sessions)
+    {
+        if (sessions.Count == 0) return "none found";
+        var suffix = sessions.Count == 12 ? ", …" : string.Empty;
+        return string.Join(", ", sessions) + suffix;
     }
 
     private static string Normalize(string? value) => string.IsNullOrWhiteSpace(value)
