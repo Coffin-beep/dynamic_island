@@ -57,6 +57,11 @@ interface IslandSettings {
   offsetY: number;
   font: string;
   snow: boolean;
+  seasonalLights: boolean;
+  seasonalPalette: 'warm' | 'classic' | 'ice';
+  seasonalBrightness: number;
+  seasonalTint: string;
+  seasonalTintOpacity: number;
   autoExpand: boolean;
   gameHudEnabled: boolean;
   gameHudCorner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';

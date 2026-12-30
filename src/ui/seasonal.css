@@ -1,71 +1,92 @@
-.capsule-clock-only { width: 108px; min-width: 108px; height: 46px; min-height: 46px; padding: 0; gap: 0; justify-content: center; border-radius: 23px; background: rgba(8,12,11,.94); border-color: rgba(255,255,255,.15); }
-.capsule-clock-only .capsule-time { font-size: 16px; font-weight: 700; letter-spacing: .035em; font-variant-numeric: tabular-nums; }
-.overview-quote { display: flex; align-items: center; gap: 11px; margin: 12px 2px 0; padding: 10px 12px; border: 1px solid rgba(255,255,255,.075); border-radius: 12px; background: linear-gradient(110deg, rgba(255,255,255,.045), rgba(255,255,255,.018)); color: #a8afa8; }
-.overview-quote>svg { flex: none; color: var(--accent); opacity: .8; }
-.overview-quote div { min-width: 0; }
-.overview-quote span { display: block; color: #777f78; font: 700 7px "Cascadia Mono", monospace; letter-spacing: .13em; }
-.overview-quote p { margin: 3px 0 0; color: #d5dad3; font-size: 9px; line-height: 1.4; }
-.desktop-stage.seasonal::before { display: none; }
-.seasonal .capsule { background: rgba(10,15,13,.94); border-color: transparent; box-shadow: none; }
-.seasonal .capsule-clock-only { background: rgba(8,12,11,.94); border-color: transparent; }
-.seasonal .capsule:hover { transform: none; border-color: color-mix(in srgb, var(--accent) 38%, transparent); box-shadow: none; }
-.seasonal .capsule::after { display: none; }
-.seasonal .expanded-panel { background: radial-gradient(ellipse at 8% 0%, rgba(91,141,116,.12), transparent 34%), linear-gradient(145deg, rgba(23,31,28,.985), rgba(13,18,17,.99)); border-color: rgba(195,216,187,.16); }
-.seasonal .panel-topline, .seasonal .tabs, .seasonal .panel-footer { border-color: rgba(198,215,190,.1); }
-.seasonal .brand-glyph { border-color: #b7d1a6; box-shadow: 0 0 14px rgba(151,194,139,.12); }
-.seasonal .brand-glyph span { background: #b7d1a6; }
-.seasonal .capsule-wrap { position: relative; display: flex; justify-content: center; }
-.seasonal .seasonal-lights { position: absolute; z-index: 4; inset: -4px; width: auto; height: auto; display: block; opacity: 1; transform: none; pointer-events: none; }
-.seasonal .seasonal-lights::before { content: ""; position: absolute; inset: 0; border: 1px solid rgba(151,157,112,.34); border-radius: 25px; box-shadow: 0 1px 2px rgba(0,0,0,.24), inset 0 0 2px rgba(218,205,170,.08); }
-.seasonal .seasonal-lights > i { --bulb: #ffe2a1; position: absolute; z-index: 1; width: 3px; height: 4px; margin: 0; border-radius: 50% 50% 45% 45%; background: radial-gradient(circle at 35% 28%, #fff8df 0 12%, var(--bulb) 50%, color-mix(in srgb, var(--bulb) 76%, #784c24) 100%); box-shadow: 0 0 2px 1px color-mix(in srgb, var(--bulb) 68%, transparent), 0 0 6px 1px color-mix(in srgb, var(--bulb) 38%, transparent); animation: twinkle 2.1s ease-in-out infinite alternate; }
-.seasonal .seasonal-lights > i::before { content: ""; position: absolute; top: -2px; left: 1px; width: 1px; height: 2px; background: #a3a18a; }
-.seasonal .seasonal-lights > i:nth-child(5n + 1) { --bulb: #ffcf75; }
-.seasonal .seasonal-lights > i:nth-child(5n + 3) { --bulb: #ff9b86; }
-.seasonal .seasonal-lights > i:nth-child(7n + 4) { --bulb: #c9e7a4; }
-.seasonal .seasonal-lights > i:nth-child(6n + 2) { animation-delay: -.65s; }
-.seasonal .seasonal-lights > i:nth-child(8n + 5) { animation-delay: -1.2s; }
-.seasonal .seasonal-lights > i:nth-child(1) { left: 5%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(2) { left: 16%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(3) { left: 27%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(4) { left: 38%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(5) { left: 50%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(6) { left: 62%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(7) { left: 73%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(8) { left: 84%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(9) { left: 95%; top: -1px; }
-.seasonal .seasonal-lights > i:nth-child(10) { right: -1px; top: 25%; }
-.seasonal .seasonal-lights > i:nth-child(11) { right: -1px; top: 50%; }
-.seasonal .seasonal-lights > i:nth-child(12) { right: -1px; top: 75%; }
-.seasonal .seasonal-lights > i:nth-child(13) { left: 95%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(14) { left: 84%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(15) { left: 73%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(16) { left: 62%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(17) { left: 50%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(18) { left: 38%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(19) { left: 27%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(20) { left: 16%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(21) { left: 5%; bottom: -1px; }
-.seasonal .seasonal-lights > i:nth-child(22) { left: -1px; top: 75%; }
-.seasonal .seasonal-lights > i:nth-child(23) { left: -1px; top: 50%; }
-.seasonal .seasonal-lights > i:nth-child(24) { left: -1px; top: 25%; }
-.seasonal .seasonal-rain { position: absolute; z-index: 1; left: 6%; right: 6%; bottom: -1px; height: 0; }
-.seasonal .seasonal-rain > i { --bulb: #ffdfa0; position: absolute; top: 0; left: var(--rain-x); width: 2px; height: var(--rain-length); border: 0; border-left: 1px solid rgba(148,153,113,.5); border-radius: 0; background: transparent; box-shadow: none; transform-origin: top center; animation: rain-sway 3.8s ease-in-out var(--rain-delay) infinite alternate; }
-.seasonal .seasonal-rain > i:nth-child(4n + 1) { --bulb: #ffdfa0; }
-.seasonal .seasonal-rain > i:nth-child(7n + 3) { --bulb: #ffd07b; }
-.seasonal .seasonal-rain > i:nth-child(9n + 5) { --bulb: #f7b6a1; }
-.seasonal .seasonal-rain > i > b { position: absolute; left: -2px; width: 4px; height: 4px; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #fff9e7 0 12%, var(--bulb) 56%, #8c6948 100%); box-shadow: 0 0 2px 1px color-mix(in srgb, var(--bulb) 62%, transparent), 0 0 5px color-mix(in srgb, var(--bulb) 38%, transparent); animation: twinkle 1.8s ease-in-out var(--rain-delay) infinite alternate; }
-.seasonal .seasonal-rain > i > b:nth-child(1) { top: 16%; }
-.seasonal .seasonal-rain > i > b:nth-child(2) { top: 50%; }
-.seasonal .seasonal-rain > i > b:nth-child(3) { top: 84%; }
-.seasonal .seasonal-rain > i:nth-child(5n + 2) { margin-top: -1px; }
-.seasonal .seasonal-rain > i:nth-child(6n + 4) > b { animation-delay: -1.1s; }
-@keyframes rain-sway { to { transform: rotate(2deg); } }
-.seasonal .snow-layer>i { opacity: .55; }
-.seasonal .overview-quote { border-color: rgba(174,202,160,.15); background: linear-gradient(110deg, rgba(82,120,91,.12), rgba(199,166,100,.045)); }
-.seasonal .overview-quote>svg { color: #c5d7a5; }
-.seasonal .overview-quote p { color: #dce4d7; }
-.theme-light.seasonal .expanded-panel { background: radial-gradient(ellipse at 8% 0%, rgba(93,146,111,.12), transparent 36%), linear-gradient(145deg, rgba(249,250,245,.98), rgba(236,241,233,.98)); }
-.theme-light.seasonal .overview-quote { background: linear-gradient(110deg, rgba(75,125,82,.07), rgba(191,153,78,.05)); border-color: rgba(70,103,74,.15); }
-.theme-light.seasonal .overview-quote p { color: #39473a; }
-.theme-light.seasonal .overview-quote span { color: #68776a; }
-@media (prefers-reduced-motion: reduce) { .seasonal .capsule::before { animation: none !important; transform: none !important; transition: opacity .1s ease !important; } .seasonal .capsule:hover::before { opacity: .68 !important; } .seasonal .seasonal-lights i, .seasonal .snow-layer>i { animation: none !important; } }
+/* Seasonal accents are opt-in and never replace the selected theme background. */
+.capsule-wrap { position: relative; display: flex; justify-content: center; }
+
+.seasonal .expanded-panel {
+  position: relative;
+  isolation: isolate;
+}
+.seasonal .expanded-panel::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 10% 0%, var(--seasonal-tint, #6f8caf), transparent 68%);
+  opacity: var(--seasonal-tint-opacity, 0);
+  pointer-events: none;
+  transition: opacity .2s ease;
+}
+.seasonal .expanded-panel > * { position: relative; z-index: 1; }
+
+/* A restrained rain-style string: fine irregular drops, warm LEDs and a tiny sway. */
+.seasonal-garland {
+  position: absolute;
+  z-index: 4;
+  top: 38px;
+  left: 6%;
+  right: 6%;
+  height: 0;
+  pointer-events: none;
+  opacity: var(--garland-brightness, .72);
+  filter: drop-shadow(0 0 3px rgba(255, 209, 137, .18));
+}
+.seasonal-garland > i {
+  --led-color: #ffdfa8;
+  position: absolute;
+  top: 0;
+  left: var(--strand-x);
+  width: 1px;
+  height: var(--strand-length);
+  border-left: 1px solid rgba(186, 166, 126, .55);
+  transform-origin: top center;
+  animation: garland-sway 4.8s ease-in-out var(--strand-delay) infinite alternate;
+}
+.seasonal-garland > i:nth-child(4n + 2) { transform: rotate(-1.2deg); }
+.seasonal-garland > i:nth-child(5n + 3) { transform: rotate(1deg); }
+.seasonal-garland > i > b {
+  position: absolute;
+  left: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, #fffdf3 0 12%, var(--led-color) 48%, color-mix(in srgb, var(--led-color) 72%, #8d5b32) 100%);
+  box-shadow: 0 0 2px 1px color-mix(in srgb, var(--led-color) 55%, transparent), 0 0 6px color-mix(in srgb, var(--led-color) 38%, transparent);
+  animation: led-glow 2.7s ease-in-out var(--strand-delay) infinite alternate;
+}
+.seasonal-garland > i > b:nth-child(1) { top: 18%; }
+.seasonal-garland > i > b:nth-child(2) { top: 52%; width: 3px; height: 3px; left: -1.5px; }
+.seasonal-garland > i > b:nth-child(3) { top: 86%; }
+.seasonal-palette-classic .seasonal-garland > i:nth-child(3n + 1) { --led-color: #e77767; }
+.seasonal-palette-classic .seasonal-garland > i:nth-child(3n + 2) { --led-color: #ffd28a; }
+.seasonal-palette-classic .seasonal-garland > i:nth-child(3n) { --led-color: #a9c98e; }
+.seasonal-palette-ice .seasonal-garland { filter: drop-shadow(0 0 3px rgba(161, 211, 255, .22)); }
+.seasonal-palette-ice .seasonal-garland > i { border-color: rgba(156, 185, 207, .58); --led-color: #d9efff; }
+.seasonal-palette-ice .seasonal-garland > i:nth-child(3n + 1) { --led-color: #94d4ff; }
+.seasonal-palette-ice .seasonal-garland > i:nth-child(3n + 2) { --led-color: #f0f7ff; }
+.seasonal-palette-ice .seasonal-garland > i:nth-child(3n) { --led-color: #c2caff; }
+@keyframes garland-sway { to { rotate: 1.7deg; } }
+@keyframes led-glow { from { filter: brightness(.84); } to { filter: brightness(1.08); } }
+
+.snow-layer {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.snow-layer > i {
+  position: absolute;
+  left: var(--flake-x);
+  top: -12px;
+  width: var(--flake-size);
+  height: var(--flake-size);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(240, 248, 255, .92) 0 35%, rgba(190, 224, 255, .48) 58%, transparent 100%);
+  animation: snowfall var(--flake-duration) linear var(--flake-delay) infinite;
+}
+@keyframes snowfall { to { transform: translate3d(24px, 700px, 0); opacity: .12; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .seasonal-garland > i, .seasonal-garland > i > b, .snow-layer > i { animation: none !important; }
+  .seasonal .expanded-panel::before { transition: none; }
+}

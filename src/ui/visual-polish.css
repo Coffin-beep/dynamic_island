@@ -9,8 +9,9 @@
 
 .capsule {
   overflow: hidden;
+  border-radius: clamp(8px, var(--radius), 20px);
   border-color: rgba(216, 229, 218, .16);
-  background: linear-gradient(180deg, rgba(25, 31, 30, .98), rgba(9, 13, 14, .98));
+  background: linear-gradient(180deg, rgba(27, 29, 34, .98), rgba(10, 12, 16, .98));
   box-shadow: 0 9px 28px rgba(0, 0, 0, .32), inset 0 1px rgba(255, 255, 255, .07);
   transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
 }
@@ -39,15 +40,16 @@
   100% { opacity: .68; transform: scale(1); }
 }
 .capsule-clock-only {
-  background: linear-gradient(180deg, rgba(26, 32, 30, .98), rgba(9, 13, 14, .98));
+  min-width: 118px;
+  justify-content: center;
+  padding-inline: 14px;
+  background: linear-gradient(180deg, rgba(28, 30, 35, .98), rgba(10, 12, 16, .98));
 }
 
 .expanded-panel {
   border: 1px solid var(--panel-line);
-  border-radius: clamp(20px, var(--radius), 28px);
-  background:
-    radial-gradient(ellipse at 92% -12%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 42%),
-    linear-gradient(145deg, rgba(25, 30, 29, .985), rgba(13, 17, 18, .99));
+  border-radius: clamp(8px, var(--radius), 22px);
+  background: linear-gradient(145deg, rgba(27, 29, 34, .985), rgba(13, 16, 21, .99));
   box-shadow: var(--panel-shadow), inset 0 1px rgba(255, 255, 255, .055);
 }
 
@@ -320,4 +322,22 @@
   .theme-option:hover, .timer-adjust:hover { transform: none; }
   .capsule:hover::before { opacity: .68; }
   .timer-complete { animation: none; }
+}
+
+/* User-tunable colors and seasonal controls. */
+.accent-picker { display: flex; align-items: center; justify-content: flex-end; gap: 9px; flex: none; }
+.accent-picker .color-presets { gap: 7px; }
+.accent-picker .color-dot { width: 13px; height: 13px; }
+.custom-color { position: relative; display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid var(--panel-line); border-radius: 8px; background: rgba(255,255,255,.045); color: var(--panel-muted); cursor: pointer; overflow: hidden; }
+.custom-color:hover { border-color: color-mix(in srgb, var(--accent) 52%, var(--panel-line)); }
+.custom-color input { position: absolute; inset: -3px; width: 29px; height: 29px; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.custom-color span { pointer-events: none; font-size: 14px; line-height: 1; }
+.seasonal-palette-select { width: 174px; }
+.settings-content .settings-row:has(.accent-picker) { gap: 8px; }
+.settings-content .settings-row:has(.accent-picker) .setting-label { flex: 1; }
+@media (max-width: 560px) {
+  .accent-picker { gap: 6px; }
+  .accent-picker .color-presets { gap: 5px; }
+  .accent-picker .color-dot { width: 12px; height: 12px; }
+  .seasonal-palette-select { width: 150px; }
 }
