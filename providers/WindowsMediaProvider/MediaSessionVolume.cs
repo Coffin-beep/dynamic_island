@@ -41,42 +41,67 @@ internal static class MediaSessionVolume
     {
         var matches = new List<MatchedSession>();
         IMMDeviceEnumerator? deviceEnumerator = null;
-        IMMDevice? device = null;
-        IAudioSessionManager2? manager = null;
-        IAudioSessionEnumerator? sessionEnumerator = null;
+        var visitedEndpoints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             if (!string.IsNullOrWhiteSpace(sourceAppUserModelId))
             {
                 deviceEnumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-                Marshal.ThrowExceptionForHR(deviceEnumerator.GetDefaultAudioEndpoint(0, 1, out device));
-                var interfaceId = typeof(IAudioSessionManager2).GUID;
-                Marshal.ThrowExceptionForHR(device.Activate(ref interfaceId, ClsctxAll, IntPtr.Zero, out var managerObject));
-                manager = (IAudioSessionManager2)managerObject;
-                Marshal.ThrowExceptionForHR(manager.GetSessionEnumerator(out sessionEnumerator));
-                Marshal.ThrowExceptionForHR(sessionEnumerator.GetCount(out var count));
-
-                for (var index = 0; index < count; index++)
+                // Windows can resolve an app's default route against different endpoint roles.
+                // Search each distinct default render endpoint, not only eMultimedia.
+                for (var role = 0; role <= 2; role++)
                 {
-                    IAudioSessionControl? control = null;
+                    IMMDevice? device = null;
+                    IAudioSessionManager2? manager = null;
+                    IAudioSessionEnumerator? sessionEnumerator = null;
                     try
                     {
-                        Marshal.ThrowExceptionForHR(sessionEnumerator.GetSession(index, out control));
-                        var control2 = (IAudioSessionControl2)control;
-                        Marshal.ThrowExceptionForHR(control2.GetState(out var state));
-                        if (state == AudioSessionStateExpired) continue;
-                        Marshal.ThrowExceptionForHR(control2.GetProcessId(out var processId));
-                        if (!MatchesSource(sourceAppUserModelId, processId)) continue;
-                        matches.Add(new MatchedSession(control!, (ISimpleAudioVolume)control!, state));
-                        control = null; // The matched control is released after the operation.
+                        Marshal.ThrowExceptionForHR(deviceEnumerator.GetDefaultAudioEndpoint(0, role, out device));
+                        Marshal.ThrowExceptionForHR(device.GetId(out var endpointIdPointer));
+                        string endpointId;
+                        try { endpointId = Marshal.PtrToStringUni(endpointIdPointer) ?? $"role:{role}"; }
+                        finally { Marshal.FreeCoTaskMem(endpointIdPointer); }
+                        if (!visitedEndpoints.Add(endpointId)) continue;
+
+                        var interfaceId = typeof(IAudioSessionManager2).GUID;
+                        Marshal.ThrowExceptionForHR(device.Activate(ref interfaceId, ClsctxAll, IntPtr.Zero, out var managerObject));
+                        manager = (IAudioSessionManager2)managerObject;
+                        Marshal.ThrowExceptionForHR(manager.GetSessionEnumerator(out sessionEnumerator));
+                        Marshal.ThrowExceptionForHR(sessionEnumerator.GetCount(out var count));
+
+                        for (var index = 0; index < count; index++)
+                        {
+                            IAudioSessionControl? control = null;
+                            try
+                            {
+                                Marshal.ThrowExceptionForHR(sessionEnumerator.GetSession(index, out control));
+                                var control2 = (IAudioSessionControl2)control;
+                                Marshal.ThrowExceptionForHR(control2.GetState(out var state));
+                                if (state == AudioSessionStateExpired) continue;
+                                Marshal.ThrowExceptionForHR(control2.GetProcessId(out var processId));
+                                if (!MatchesSource(sourceAppUserModelId, processId)) continue;
+                                matches.Add(new MatchedSession(control!, (ISimpleAudioVolume)control!, state));
+                                control = null; // The matched control is released after the operation.
+                            }
+                            catch
+                            {
+                                // One inaccessible/expired audio session must not hide other app sessions.
+                            }
+                            finally
+                            {
+                                Release(control);
+                            }
+                        }
                     }
                     catch
                     {
-                        // One inaccessible/expired audio session must not hide other app sessions.
+                        // A missing default role or unavailable endpoint must not hide sessions on another endpoint.
                     }
                     finally
                     {
-                        Release(control);
+                        Release(sessionEnumerator);
+                        Release(manager);
+                        Release(device);
                     }
                 }
             }
@@ -88,9 +113,6 @@ internal static class MediaSessionVolume
         finally
         {
             foreach (var session in matches) Release(session.Control);
-            Release(sessionEnumerator);
-            Release(manager);
-            Release(device);
             Release(deviceEnumerator);
         }
     }
