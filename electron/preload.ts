@@ -42,7 +42,7 @@ contextBridge.exposeInMainWorld('islandBridge', {
   onToggleExpanded: (callback: () => void) => subscribe('island:toggle-expanded', callback),
   onOpenSettings: (callback: () => void) => subscribe('island:open-settings', callback),
   onOpenReminders: (callback: () => void) => subscribe('island:open-reminders', callback),
-  onMedia: (callback: (payload: { available: boolean; title?: string; artist?: string; album?: string; artwork?: string | null; isPlaying?: boolean; position?: number; duration?: number; canSeek?: boolean }) => void) => subscribe('island:media', callback),
+  onMedia: (callback: (payload: { available: boolean; sourceAppUserModelId?: string; title?: string; artist?: string; album?: string; artwork?: string | null; isPlaying?: boolean; position?: number; duration?: number; canSeek?: boolean }) => void) => subscribe('island:media', callback),
   onMediaTimeline: (callback: (payload: { position?: number; duration?: number; isPlaying?: boolean; canSeek?: boolean; seekCompleted?: boolean }) => void) => subscribe('island:media-timeline', callback),
   onVolume: (callback: (payload: { value?: number; available?: boolean; message?: string }) => void) => subscribe('island:volume', callback),
   onMetrics: (callback: (payload: { cpu: number | null; gpu: number | null; ram: number | null; ping: number | null; fps: number | null; fpsAvailable: boolean; foregroundPid?: number }) => void) => subscribe('island:metrics', callback),
