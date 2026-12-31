@@ -14,3 +14,21 @@ export function estimateMediaPosition(
     ? Math.min(duration, estimated)
     : estimated;
 }
+
+/**
+ * Browser media sessions sometimes repeat the same position snapshot for several polls.
+ * Do not reset the renderer's interpolation anchor for those stale samples, or the
+ * displayed clock appears to stall and then jump. Always accept seeks and state changes.
+ */
+export function shouldAcceptMediaPosition(
+  previousPosition: number,
+  nextPosition: number,
+  wasPlaying: boolean,
+  isPlaying: boolean,
+  seekCompleted = false,
+): boolean {
+  if (!Number.isFinite(nextPosition)) return false;
+  if (!Number.isFinite(previousPosition)) return true;
+  if (seekCompleted || wasPlaying !== isPlaying || !isPlaying) return true;
+  return Math.abs(nextPosition - previousPosition) >= 0.25;
+}

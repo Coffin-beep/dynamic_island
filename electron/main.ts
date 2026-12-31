@@ -514,8 +514,10 @@ function startWindowsProvider() {
           if (gameHudEnabled && gameHudDisplay === 'metrics' && pid && pid !== presentMonPid) startPresentMon(pid);
           else if ((!gameHudEnabled || gameHudDisplay !== 'metrics') && presentMon) stopPresentMon();
         } else if (data.type === 'media') {
-          const identity = [data.title, data.artist, data.album].map(value => String(value || '')).join('\u0000');
-          const artworkUnchanged = identity === lastMediaIdentity && Boolean(data.artwork) && data.artwork === latestMediaState.artwork;
+          const identity = [data.sourceAppUserModelId, data.title, data.artist, data.album].map(value => String(value || '')).join('\u0000');
+          const trackChanged = identity !== lastMediaIdentity;
+          const artworkUnchanged = !trackChanged && Boolean(data.artwork) && data.artwork === latestMediaState.artwork;
+          if (trackChanged) lastForwardedTimeline = {};
           latestMediaState = data;
           lastMediaIdentity = identity;
           if (artworkUnchanged) {

@@ -32,6 +32,10 @@ internal static class Program
     private static string _lastMediaKey = string.Empty;
     private static bool _lastPlaying;
     private static string? _lastArtwork;
+    private static GlobalSystemMediaTransportControlsSession? _selectedMediaSession;
+    private const byte VkMediaNextTrack = 0xB0;
+    private const byte VkMediaPreviousTrack = 0xB1;
+    private const uint KeyEventKeyUp = 0x0002;
 
     private static async Task Main()
     {
@@ -116,33 +120,38 @@ internal static class Program
                 finally { VolumeLock.Release(); }
                 return;
             }
-            var session = await GetPreferredMediaSessionAsync(manager);
+            var session = _selectedMediaSession ?? await GetPreferredMediaSessionAsync(manager);
             if (session is null) return;
             switch (action)
             {
                 case "playPause": await session.TryTogglePlayPauseAsync(); break;
-                case "next": await session.TrySkipNextAsync(); break;
-                case "previous": await session.TrySkipPreviousAsync(); break;
+                case "next": await SkipBrowserTrackAsync(session, next: true); break;
+                case "previous": await SkipBrowserTrackAsync(session, next: false); break;
                 case "seek":
                 {
                     var requestedPosition = root.GetProperty("position").GetDouble();
                     var playback = session.GetPlaybackInfo();
                     if (!double.IsFinite(requestedPosition) || requestedPosition < 0 || !playback.Controls.IsPlaybackPositionEnabled) return;
                     var timeline = session.GetTimelineProperties();
-                    var minPosition = Math.Max(0, timeline.MinSeekTime.TotalSeconds);
+                    var timelineStart = timeline.StartTime.TotalSeconds;
+                    var timelineEnd = timeline.EndTime.TotalSeconds;
+                    var minPosition = Math.Max(timelineStart, timeline.MinSeekTime.TotalSeconds);
                     var maxPosition = timeline.MaxSeekTime.TotalSeconds;
-                    if (!double.IsFinite(maxPosition) || maxPosition <= minPosition) maxPosition = timeline.EndTime.TotalSeconds;
-                    if (!double.IsFinite(maxPosition) || maxPosition <= minPosition) return;
-                    var targetPosition = Math.Clamp(requestedPosition, minPosition, maxPosition);
+                    if (!double.IsFinite(maxPosition) || maxPosition <= minPosition) maxPosition = timelineEnd;
+                    if (!double.IsFinite(maxPosition) || maxPosition <= minPosition || !double.IsFinite(timelineStart)) return;
+                    var targetPosition = Math.Clamp(timelineStart + requestedPosition, minPosition, maxPosition);
                     if (await session.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(targetPosition).Ticks))
                     {
                         await UpdateMedia(manager);
                         var updatedTimeline = session.GetTimelineProperties();
                         var updatedPlayback = session.GetPlaybackInfo();
+                        var updatedStart = updatedTimeline.StartTime.TotalSeconds;
+                        var updatedEnd = updatedTimeline.EndTime.TotalSeconds;
                         await Emit(new
                         {
-                            type = "media-timeline", position = Math.Max(0, updatedTimeline.Position.TotalSeconds),
-                            duration = Math.Max(0, updatedTimeline.EndTime.TotalSeconds),
+                            type = "media-timeline",
+                            position = Math.Clamp(updatedTimeline.Position.TotalSeconds - updatedStart, 0, Math.Max(0, updatedEnd - updatedStart)),
+                            duration = Math.Max(0, updatedEnd - updatedStart),
                             isPlaying = updatedPlayback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
                             canSeek = updatedPlayback.Controls.IsPlaybackPositionEnabled, seekCompleted = true
                         });
@@ -155,6 +164,18 @@ internal static class Program
         catch { /* A missing or suspended media session is a normal fallback case. */ }
     }
 
+    private static async Task SkipBrowserTrackAsync(GlobalSystemMediaTransportControlsSession session, bool next)
+    {
+        var skipped = next ? await session.TrySkipNextAsync() : await session.TrySkipPreviousAsync();
+        if (skipped || !IsBrowserMediaSource(session.SourceAppUserModelId)) return;
+
+        // Some browser sessions do not implement the GSMTC skip callback even though the
+        // active page listens for the standard Windows media key. Use it only as a fallback.
+        var key = next ? VkMediaNextTrack : VkMediaPreviousTrack;
+        keybd_event(key, 0, 0, UIntPtr.Zero);
+        keybd_event(key, 0, KeyEventKeyUp, UIntPtr.Zero);
+    }
+
     private static async Task UpdateMedia(GlobalSystemMediaTransportControlsSessionManager? manager)
     {
         await MediaUpdateLock.WaitAsync();
@@ -165,6 +186,7 @@ internal static class Program
     private static async Task UpdateMediaCore(GlobalSystemMediaTransportControlsSessionManager? manager)
     {
         var session = await GetPreferredMediaSessionAsync(manager);
+        _selectedMediaSession = session;
         if (session is null)
         {
             if (_hasMediaState) await Emit(new { type = "media", available = false });
@@ -178,8 +200,10 @@ internal static class Program
             var properties = await session.TryGetMediaPropertiesAsync();
             var playback = session.GetPlaybackInfo();
             var timeline = session.GetTimelineProperties();
-            var duration = Math.Max(0, timeline.EndTime.TotalSeconds);
-            var position = Math.Max(0, timeline.Position.TotalSeconds);
+            var timelineStart = timeline.StartTime.TotalSeconds;
+            var timelineEnd = timeline.EndTime.TotalSeconds;
+            var duration = Math.Max(0, timelineEnd - timelineStart);
+            var position = Math.Clamp(timeline.Position.TotalSeconds - timelineStart, 0, duration);
             var isPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
             var key = string.Join("\u001f", session.SourceAppUserModelId, properties.Title, properties.Artist, properties.AlbumTitle);
             var trackChanged = !_hasMediaState || key != _lastMediaKey;
@@ -193,7 +217,7 @@ internal static class Program
                 if (trackChanged) _lastArtwork = null;
                 await Emit(new
                 {
-                    type = "media", available = true,
+                    type = "media", available = true, sourceAppUserModelId = session.SourceAppUserModelId,
                     title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
                     artwork = _lastArtwork, isPlaying, position, duration, canSeek = playback.Controls.IsPlaybackPositionEnabled
                 });
@@ -207,7 +231,7 @@ internal static class Program
                             _lastArtwork = artwork;
                             await Emit(new
                             {
-                                type = "media", available = true,
+                                type = "media", available = true, sourceAppUserModelId = session.SourceAppUserModelId,
                                 title = properties.Title, artist = properties.Artist, album = properties.AlbumTitle,
                                 artwork, isPlaying, position, duration, canSeek = playback.Controls.IsPlaybackPositionEnabled
                             });
@@ -223,6 +247,7 @@ internal static class Program
         }
         catch
         {
+            _selectedMediaSession = null;
             if (_hasMediaState) await Emit(new { type = "media", available = false });
             _hasMediaState = false;
             _lastMediaKey = string.Empty;
@@ -441,4 +466,5 @@ internal static class Program
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetSystemTimes(out System.Runtime.InteropServices.ComTypes.FILETIME idleTime, out System.Runtime.InteropServices.ComTypes.FILETIME kernelTime, out System.Runtime.InteropServices.ComTypes.FILETIME userTime);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", SetLastError = true)] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll", SetLastError = true)] private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
 }

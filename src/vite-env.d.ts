@@ -2,6 +2,7 @@
 
 interface MediaState {
   available: boolean;
+  sourceAppUserModelId?: string;
   title?: string;
   artist?: string;
   album?: string;
