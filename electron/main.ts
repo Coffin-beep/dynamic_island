@@ -865,6 +865,11 @@ app.whenReady().then(() => {
     }
     if (value) {
       stopPointerPolling(false);
+      // The collapsed overlay is intentionally non-focusable. Make it focusable as soon
+      // as the expanded panel opens so text/number fields can receive their first click.
+      // Waiting until an input's onFocus is too late on Windows: that event never fires
+      // while the native BrowserWindow still has focusable:false.
+      island.setFocusable(true);
       island.setBounds(standardIslandBounds(screen.getPrimaryDisplay(), 700));
       setIslandIgnoreMouseEvents(false);
       sendToRenderer('island:media', latestMediaState);
